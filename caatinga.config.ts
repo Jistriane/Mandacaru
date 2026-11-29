@@ -23,12 +23,16 @@ export default defineConfig({
       dependsOn: ["receipt_token", "reputation", "arbiter_court"]
     }
   },
-  wire: [
-    { call: "receipt_token.set_minter", args: ["@escrow_core"] },
-    { call: "reputation.add_writer", args: ["@escrow_core"] },
-    { call: "reputation.add_writer", args: ["@arbiter_court"] },
-    { call: "arbiter_court.bind_escrow", args: ["@escrow_core"] },
-    { call: "escrow_core.bind_court", args: ["@arbiter_court"] }
+  postDeploy: [
+    { contract: "reputation", method: "initialize", args: { admin: "${source.address}" } },
+    { contract: "receipt_token", method: "initialize", args: { admin: "${source.address}", name: "\\Receipt", symbol: "\\RCT", decimals: 18 } },
+    { contract: "arbiter_court", method: "initialize", args: { admin: "${source.address}", reputation: "${contracts.reputation.contractId}", evidence_window_secs: 3600 } },
+    { contract: "escrow_core", method: "initialize", args: { admin: "${source.address}", treasury: "${source.address}", fee_bps: 100, receipt_token: "${contracts.receipt_token.contractId}", reputation: "${contracts.reputation.contractId}" } },
+    { contract: "receipt_token", method: "set_minter", args: { minter: "${contracts.escrow_core.contractId}" } },
+    { contract: "reputation", method: "add_writer", args: { writer: "${contracts.escrow_core.contractId}" } },
+    { contract: "reputation", method: "add_writer", args: { writer: "${contracts.arbiter_court.contractId}" } },
+    { contract: "arbiter_court", method: "bind_escrow", args: { escrow: "${contracts.escrow_core.contractId}" } },
+    { contract: "escrow_core", method: "bind_court", args: { court: "${contracts.arbiter_court.contractId}" } }
   ],
   smoke: {
     reads: [
@@ -37,6 +41,17 @@ export default defineConfig({
       { contract: "arbiter_court", method: "version" },
       { contract: "escrow_core", method: "version" }
     ]
+  },
+  frontend: {
+    framework: "vite-react",
+    bindingsOutput: "./app/src/contracts/generated",
+    envFile: "app/.env.local",
+    env: {
+      escrow_core: "VITE_ESCROW_CORE",
+      arbiter_court: "VITE_ARBITER_COURT",
+      receipt_token: "VITE_RECEIPT_TOKEN",
+      reputation: "VITE_REPUTATION"
+    }
   },
   networks: {
     testnet: {

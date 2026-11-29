@@ -1,11 +1,14 @@
 import type { ReactNode } from 'react';
-import { WalletProvider, useWallet, walletKitConfig } from './stellar';
 import { WalletContext } from './stellar';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { isE2EMode } from './e2e';
 
-// Mock wallet context value type
-interface WalletContextValue {
+const ProductionWalletTree = lazy(() =>
+  import('./ProductionWalletProvider').then((module) => ({ default: module.ProductionWalletTree })),
+);
+
+// Wallet context value type
+export interface WalletContextValue {
   address: string | null;
   connecting: boolean;
   connect: () => Promise<string>;
@@ -69,43 +72,6 @@ function MockWalletProvider({ children, initialAddress }: {
   );
 }
 
-// Production wallet provider component
-function ProductionWalletProvider({ children }: { children: ReactNode }) {
-  const { account, connect: walletConnect, disconnect: walletDisconnect, signTransaction } = useWallet();
-  const [connecting, setConnecting] = useState(false);
-
-  // Derive address from account directly (no sync setState in effect)
-  const address = account?.address ?? null;
-
-  const handleConnect = useCallback(async (): Promise<string> => {
-    setConnecting(true);
-    try {
-      await walletConnect();
-      return account?.address || '';
-    } finally {
-      setConnecting(false);
-    }
-  }, [walletConnect, account]);
-
-  const handleDisconnect = useCallback(async () => {
-    await walletDisconnect();
-  }, [walletDisconnect]);
-
-  const value = useMemo<WalletContextValue>(() => ({
-    address,
-    connecting,
-    connect: handleConnect,
-    disconnect: handleDisconnect,
-    signTransaction,
-  }), [address, connecting, handleConnect, handleDisconnect, signTransaction]);
-
-  return (
-    <WalletContext.Provider value={value}>
-      {children}
-    </WalletContext.Provider>
-  );
-}
-
 // Main wallet provider component that selects the right implementation
 export function WalletProviderComponent({ children }: { children: ReactNode }) {
   const isE2E = isE2EMode();
@@ -120,11 +86,11 @@ export function WalletProviderComponent({ children }: { children: ReactNode }) {
     return <MockWalletProvider initialAddress={initialAddress}>{children}</MockWalletProvider>;
   }
 
-  // Production mode: use real WalletProvider with production wallet
+  // Production mode: wallet kit is loaded on demand
   return (
-    <WalletProvider config={walletKitConfig}>
-      <ProductionWalletProvider>{children}</ProductionWalletProvider>
-    </WalletProvider>
+    <Suspense fallback={<div role="status" aria-live="polite">Carregando carteira…</div>}>
+      <ProductionWalletTree>{children}</ProductionWalletTree>
+    </Suspense>
   );
 }
 

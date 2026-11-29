@@ -20,10 +20,10 @@ const NETWORK_PASSPHRASE = 'Test SDF Future Network ; October 2022';
 
 // Contract IDs from caatinga.artifacts.json (Futurenet)
 const CONTRACTS = {
-  reputation: 'CA7KRYHBCB3X7V5C6CFCECXUODOHIHH4H6FEGZXEBW3NKWE2PXMPFVJO',
-  receipt_token: 'CABILCKBDSRFOMWF7OHJQ5RKQJRFVTSKPPR3HRIMX4PWETMEBVJFC47L',
-  arbiter_court: 'CAWHYE7UI3YUZNX7ZL2WOV52X2L2EZCW4AA47ZO4I55KWGBTFANHE7XH',
-  escrow_core: 'CAKODHNHZDB2JZD2ILSN7U3ZQ2FCRNTHCU3SGNDZU6VTYTT6IFDCZKBD',
+  reputation: 'CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7',
+  receipt_token: 'CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5',
+  arbiter_court: 'CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7',
+  escrow_core: 'CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW',
 };
 
 // Test addresses (random valid Stellar addresses)
@@ -99,7 +99,7 @@ async function simulateCall(
 }
 
 async function runBenchmarks() {
-  console.log('🔬 Mandacaru Gas Benchmarks (Futurenet Simulation)');
+  console.log('Mandacaru Gas Benchmarks (Futurenet Simulation)');
   console.log('=' .repeat(60));
   console.log(`RPC: ${RPC_URL}`);
   console.log(`Network: ${NETWORK_PASSPHRASE}`);
@@ -108,51 +108,51 @@ async function runBenchmarks() {
   const results: Array<{ name: string; gas: number; cpu: number; mem: number; success: boolean }> = [];
 
   // 1. Reputation Contract
-  console.log('📋 REPUTATION CONTRACT');
+  console.log('REPUTATION CONTRACT');
   console.log('-'.repeat(40));
 
   let res = await simulateCall(CONTRACTS.reputation, 'version', []);
-  console.log(`  version():           ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  version():           ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'reputation.version', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   res = await simulateCall(CONTRACTS.reputation, 'get', [addressToScVal(TEST_BUYER)]);
-  console.log(`  get(address):        ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  get(address):        ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'reputation.get', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // 2. Receipt Token Contract
-  console.log('\n🎫 RECEIPT_TOKEN CONTRACT');
+  console.log('\nRECEIPT_TOKEN CONTRACT');
   console.log('-'.repeat(40));
 
   res = await simulateCall(CONTRACTS.receipt_token, 'version', []);
-  console.log(`  version():           ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  version():           ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'receipt_token.version', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   res = await simulateCall(CONTRACTS.receipt_token, 'balance', [addressToScVal(TEST_SELLER)]);
-  console.log(`  balance(address):    ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  balance(address):    ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'receipt_token.balance', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   res = await simulateCall(CONTRACTS.receipt_token, 'total_supply', []);
-  console.log(`  total_supply():      ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  total_supply():      ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'receipt_token.total_supply', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // 3. Arbiter Court Contract
-  console.log('\n⚖️  ARBITER_COURT CONTRACT');
+  console.log('\nARBITER_COURT CONTRACT');
   console.log('-'.repeat(40));
 
   res = await simulateCall(CONTRACTS.arbiter_court, 'version', []);
-  console.log(`  version():           ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  version():           ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'arbiter_court.version', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   res = await simulateCall(CONTRACTS.arbiter_court, 'get_arbiters', []);
-  console.log(`  get_arbiters():      ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  get_arbiters():      ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'arbiter_court.get_arbiters', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // 4. Escrow Core Contract (main operations)
-  console.log('\n🔐 ESCROW_CORE CONTRACT');
+  console.log('\nESCROW_CORE CONTRACT');
   console.log('-'.repeat(40));
 
   res = await simulateCall(CONTRACTS.escrow_core, 'version', []);
-  console.log(`  version():           ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  version():           ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'escrow_core.version', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // create_deal - requires valid token in allowlist, so this may fail
@@ -166,24 +166,24 @@ async function runBenchmarks() {
     i128ToScVal(10000000), // 100 USDC (7 decimals)
     u64ToScVal(Math.floor(Date.now() / 1000) + 86400 * 30),
   ]);
-  console.log(`  create_deal():       ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  create_deal():       ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   if (!res.success) console.log(`    Error: ${res.error}`);
   results.push({ name: 'escrow_core.create_deal', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // get_deal (will fail for non-existent deal)
   res = await simulateCall(CONTRACTS.escrow_core, 'get_deal', [bytesN32ToScVal('0x' + dealIdBytes.toString('hex'))]);
-  console.log(`  get_deal():          ${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  get_deal():          ${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   if (!res.success) console.log(`    Error: ${res.error}`);
   results.push({ name: 'escrow_core.get_deal', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // get_allowed_tokens
   res = await simulateCall(CONTRACTS.escrow_core, 'get_allowed_tokens', []);
-  console.log(`  get_allowed_tokens():${res.success ? '✅' : '❌'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
+  console.log(`  get_allowed_tokens():${res.success ? 'Sim' : 'Não'} Gas: ${res.gasUsed} CPU: ${res.cpuInsns} Mem: ${res.memBytes}`);
   results.push({ name: 'escrow_core.get_allowed_tokens', gas: res.gasUsed, cpu: res.cpuInsns, mem: res.memBytes, success: res.success });
 
   // 5. Summary
   console.log('\n' + '='.repeat(60));
-  console.log('📊 SUMMARY');
+  console.log('SUMMARY');
   console.log('='.repeat(60));
 
   const successful = results.filter(r => r.success);
@@ -206,13 +206,13 @@ async function runBenchmarks() {
   console.log(`\nEstimated total fee:  ~${estimatedFeeXLM.toFixed(6)} XLM (for all successful calls)`);
 
   // Per-operation estimates
-  console.log('\n📋 PER-OPERATION ESTIMATES (XLM at 100 stroops base fee):');
+  console.log('\nPER-OPERATION ESTIMATES (XLM at 100 stroops base fee):');
   for (const r of successful) {
     const fee = (r.gas * BASE_FEE) / 1_000_000_000_000;
     console.log(`  ${r.name.padEnd(35)} ${r.gas.toString().padStart(10)} gas  ~${fee.toFixed(6)} XLM`);
   }
 
-  console.log('\n✅ Benchmarks complete');
+  console.log('\nBenchmarks complete');
 }
 
 runBenchmarks().catch(console.error);

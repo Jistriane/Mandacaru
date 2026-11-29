@@ -1,0 +1,42 @@
+import type {Deal} from './types.js';
+import {Spec, AssembledTransaction, Client as ContractClient} from '@stellar/stellar-sdk/contract';
+import type {ClientOptions as ContractClientOptions, MethodOptions} from '@stellar/stellar-sdk/contract';
+import {Address} from '@stellar/stellar-sdk';
+import { Buffer } from 'buffer';
+
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- intentional: Client is both the typed interface and the ContractClient subclass that dispatches its methods via Proxy.
+export interface Client {
+  fund({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  pause(options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  cancel({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  expire({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  dispute({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  release({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  resolve({ deal_id, split_bps }: { deal_id: Buffer; split_bps: number }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  unpause(options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  version(options?: MethodOptions): Promise<AssembledTransaction<number>>;
+  get_deal({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<Deal>>;
+  bind_court({ court }: { court: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  initialize({ admin, treasury, fee_bps, receipt_token, reputation }: { admin: string | Address; treasury: string | Address; fee_bps: number; receipt_token: string | Address; reputation: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  create_deal({ buyer, seller, token, amount, expires_at }: { buyer: string | Address; seller: string | Address; token: string | Address; amount: bigint; expires_at: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Buffer>>;
+  lock_wiring(options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  mark_delivered({ deal_id }: { deal_id: Buffer }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+  set_token_allowed({ token, allowed }: { token: string | Address; allowed: boolean }, options?: MethodOptions): Promise<AssembledTransaction<void>>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- intentional: Client is both the typed interface and the ContractClient subclass that dispatches its methods via Proxy.
+export class Client extends ContractClient {
+  constructor(public readonly options: ContractClientOptions) {
+    super(
+      new Spec(["AAAAAQAAAAAAAAAAAAAABERlYWwAAAAKAAAAAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAABWJ1eWVyAAAAAAAAEwAAAAAAAAAFY291cnQAAAAAAAPoAAAAEwAAAAAAAAAKZXhwaXJlc19hdAAAAAAABgAAAAAAAAACaWQAAAAAA+4AAAAgAAAAAAAAAAZzZWxsZXIAAAAAABMAAAAAAAAAB3NldHRsZWQAAAAAAQAAAAAAAAAJc3BsaXRfYnBzAAAAAAAD6AAAAAQAAAAAAAAABXN0YXRlAAAAAAAH0AAAAAlEZWFsU3RhdGUAAAAAAAAAAAAABXRva2VuAAAAAAAAEw==", "AAAAAgAAAAAAAAAAAAAACURlYWxTdGF0ZQAAAAAAAAgAAAAAAAAAAAAAAAdDcmVhdGVkAAAAAAAAAAAAAAAABkZ1bmRlZAAAAAAAAAAAAAAAAAAJRGVsaXZlcmVkAAAAAAAAAAAAAAAAAAAIRGlzcHV0ZWQAAAAAAAAAAAAAAAhSZWxlYXNlZAAAAAAAAAAAAAAACFJlc29sdmVkAAAAAAAAAAAAAAAIUmVmdW5kZWQAAAAAAAAAAAAAAAlDYW5jZWxsZWQAAAA=", "AAAAAAAAAAAAAAAEZnVuZAAAAAEAAAAAAAAAB2RlYWxfaWQAAAAD7gAAACAAAAAA", "AAAAAAAAAAAAAAAFcGF1c2UAAAAAAAAAAAAAAA==", "AAAAAAAAAAAAAAAGY2FuY2VsAAAAAAABAAAAAAAAAAdkZWFsX2lkAAAAA+4AAAAgAAAAAA==", "AAAAAAAAAAAAAAAGZXhwaXJlAAAAAAABAAAAAAAAAAdkZWFsX2lkAAAAA+4AAAAgAAAAAA==", "AAAAAAAAAAAAAAAHZGlzcHV0ZQAAAAABAAAAAAAAAAdkZWFsX2lkAAAAA+4AAAAgAAAAAA==", "AAAAAAAAAAAAAAAHcmVsZWFzZQAAAAABAAAAAAAAAAdkZWFsX2lkAAAAA+4AAAAgAAAAAA==", "AAAAAAAAAAAAAAAHcmVzb2x2ZQAAAAACAAAAAAAAAAdkZWFsX2lkAAAAA+4AAAAgAAAAAAAAAAlzcGxpdF9icHMAAAAAAAAEAAAAAA==", "AAAAAAAAAAAAAAAHdW5wYXVzZQAAAAAAAAAAAA==", "AAAAAAAAAAAAAAAHdmVyc2lvbgAAAAAAAAAAAQAAAAQ=", "AAAAAAAAAAAAAAAIZ2V0X2RlYWwAAAABAAAAAAAAAAdkZWFsX2lkAAAAA+4AAAAgAAAAAQAAB9AAAAAERGVhbA==", "AAAAAAAAAAAAAAAKYmluZF9jb3VydAAAAAAAAQAAAAAAAAAFY291cnQAAAAAAAATAAAAAA==", "AAAAAAAAAAAAAAAKaW5pdGlhbGl6ZQAAAAAABQAAAAAAAAAFYWRtaW4AAAAAAAATAAAAAAAAAAh0cmVhc3VyeQAAABMAAAAAAAAAB2ZlZV9icHMAAAAABAAAAAAAAAANcmVjZWlwdF90b2tlbgAAAAAAABMAAAAAAAAACnJlcHV0YXRpb24AAAAAABMAAAAA", "AAAAAAAAAAAAAAALY3JlYXRlX2RlYWwAAAAABQAAAAAAAAAFYnV5ZXIAAAAAAAATAAAAAAAAAAZzZWxsZXIAAAAAABMAAAAAAAAABXRva2VuAAAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAAAAAApleHBpcmVzX2F0AAAAAAAGAAAAAQAAA+4AAAAg", "AAAAAAAAAAAAAAALbG9ja193aXJpbmcAAAAAAAAAAAA=", "AAAAAAAAAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAObWFya19kZWxpdmVyZWQAAAAAAAEAAAAAAAAAB2RlYWxfaWQAAAAD7gAAACAAAAAA", "AAAAAAAAAAAAAAARc2V0X3Rva2VuX2FsbG93ZWQAAAAAAAACAAAAAAAAAAV0b2tlbgAAAAAAABMAAAAAAAAAB2FsbG93ZWQAAAAAAQAAAAA="]),
+      options
+    );
+  }
+
+   static deploy<T = Client>(options: MethodOptions & Omit<ContractClientOptions, 'contractId'> & { wasmHash: Buffer | string; salt?: Buffer | Uint8Array; format?: "hex" | "base64"; address?: string; }): Promise<AssembledTransaction<T>> {
+    return ContractClient.deploy(null, options);
+  }
+  public readonly fromJSON = {
+    fund : this.txFromJSON<void>,  pause : this.txFromJSON<void>,  cancel : this.txFromJSON<void>,  expire : this.txFromJSON<void>,  dispute : this.txFromJSON<void>,  release : this.txFromJSON<void>,  resolve : this.txFromJSON<void>,  unpause : this.txFromJSON<void>,  version : this.txFromJSON<number>,  get_deal : this.txFromJSON<Deal>,  bind_court : this.txFromJSON<void>,  initialize : this.txFromJSON<void>,  create_deal : this.txFromJSON<Buffer>,  lock_wiring : this.txFromJSON<void>,  mark_delivered : this.txFromJSON<void>,  set_token_allowed : this.txFromJSON<void>
+  };
+}

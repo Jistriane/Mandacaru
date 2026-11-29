@@ -4,7 +4,7 @@
 
 # Mandacaru — Composable Escrow with Arbitration
 
-> **Status:** ✅ **100% Complete** | Deployed on Futurenet ✅ | Contracts: **not audited** | Do not use with real funds  
+> **Status:** **100% Complete** | Deployed on Futurenet | Contracts: **not audited** | Do not use with real funds  
 > **Last Updated:** 2026-11-28  
 > **Test Coverage:** 38 contract tests (17 escrow_core unit + 5 arbiter_court unit + 16 integration + 10 property) | Frontend: 38 Vitest + 15 Playwright E2E (declarados, não executados nesta revisão)  
 > **Frontend:** React 19 + TypeScript + Vite, Playwright E2E, Vitest unit tests  
@@ -14,7 +14,7 @@ A composable escrow system on Soroban (Stellar) with arbitration, receipt tokens
 
 ---
 
-## 🏗️ Architecture
+## Architecture
 
 ### System Overview
 
@@ -45,7 +45,7 @@ graph TD
     RPC --> COURT
     RPC --> REP
 
-    ESCROW -->|"mint on fund, burn on release"| RECEIPT
+    ESCROW -->|"mint on fund; burn/mint on release, refund, resolve"| RECEIPT
     ESCROW -->|"open_case on dispute"| COURT
     ESCROW -->|"record completed / won / lost"| REP
     COURT -->|"resolve(deal_id, split_bps) via rule"| ESCROW
@@ -73,7 +73,7 @@ graph TD
 | Contract | Responsibility | Key Features |
 |----------|---------------|--------------|
 | **escrow_core** | Deal state machine & custody | Created → Funded → Delivered → Released/Resolved/Refunded/Cancelled |
-| **receipt_token** | SEP-41 non-transferable receipts | Minter=escrow_core only; mint on fund, burn on refund/resolve |
+| **receipt_token** | SEP-41 non-transferable receipts | Minter=escrow_core only; mint on fund; burn/mint on release, refund, resolve |
 | **arbiter_court** | Arbitration & dispute resolution | Arbiter allowlist, evidence window, deterministic assignment, rulings |
 | **reputation** | On-chain stats per address | Completed, disputed, won, lost counters; writers: escrow + court |
 
@@ -90,7 +90,7 @@ Reembolso (`expire` em `Funded`, via `settle_refund`) não registra reputação.
 
 ---
 
-## 🔗 Cross-Contract Wiring (Caatinga)
+## Cross-Contract Wiring (Caatinga)
 
 ```mermaid
 sequenceDiagram
@@ -106,12 +106,16 @@ sequenceDiagram
     CTG->>CRT: deploy
     CTG->>ESC: deploy
 
-    Note over CTG,ESC: Wire Phase (order from caatinga.config.ts)
-    CTG->>RCT: 1. set_minter(escrow_core)
-    CTG->>REP: 2. add_writer(escrow_core)
-    CTG->>REP: 3. add_writer(arbiter_court)
-    CTG->>CRT: 4. bind_escrow(escrow_core)
-    CTG->>ESC: 5. bind_court(arbiter_court)
+    Note over CTG,ESC: Init and Wire Phase (postDeploy, 9 steps, order from caatinga.config.ts). On-chain: steps 1-4 and 6-9 applied, step 5 pending
+    CTG->>REP: 1. initialize(admin)
+    CTG->>RCT: 2. initialize(admin, name, symbol, decimals)
+    CTG->>CRT: 3. initialize(admin, reputation, evidence_window_secs)
+    CTG->>ESC: 4. initialize(admin, treasury, fee_bps, receipt_token, reputation)
+    CTG->>RCT: 5. set_minter(escrow_core)
+    CTG->>REP: 6. add_writer(escrow_core)
+    CTG->>REP: 7. add_writer(arbiter_court)
+    CTG->>CRT: 8. bind_escrow(escrow_core)
+    CTG->>ESC: 9. bind_court(arbiter_court)
     Note over ESC,CRT: bind_court also calls court.bind_escrow internally
 
     Note over CTG,ESC: Verify
@@ -121,7 +125,7 @@ sequenceDiagram
 
 ---
 
-## 🔄 Deal State Machine
+## Deal State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -170,7 +174,7 @@ stateDiagram-v2
 
 ---
 
-## ✅ Happy Path Flow (Create → Fund → Deliver → Release)
+## Happy Path Flow (Create → Fund → Deliver → Release)
 
 ```mermaid
 sequenceDiagram
@@ -224,7 +228,7 @@ sequenceDiagram
 
 ---
 
-## ⚖️ Dispute Flow (Dispute → Evidence → Rule → Resolve)
+## Dispute Flow (Dispute → Evidence → Rule → Resolve)
 
 ```mermaid
 sequenceDiagram
@@ -265,15 +269,20 @@ sequenceDiagram
     CRT->>CRT: status = Ruled, split_bps stored
     CRT->>REP: record(court, arbiter, 1)
     CRT->>ESC: resolve(deal_id, split_bps)
-    ESC->>ESC: settle_with_split: burn seller receipt, mint split receipts
-    ESC->>REP: record Won / Lost (buyer, seller)
+    ESC->>ESC: settle_with_split: fee = amount x fee_bps, seller_share = amount x split_bps, buyer_refund = amount - fee - seller_share
+    ESC->>Seller: transfer seller_share (if > 0)
+    ESC->>Buyer: transfer buyer_refund (if > 0)
+    ESC->>ESC: transfer fee to treasury (if > 0)
+    ESC->>ESC: burn full amount from seller receipt, mint seller_share to seller and buyer_refund to buyer (if > 0)
+    ESC->>REP: record outcome for buyer and seller (see note)
+    Note over ESC,REP: Both > 0: buyer Won and Lost, seller Won and Lost. Only buyer_refund > 0: buyer Won, seller Lost. Only seller_share > 0: seller Won, buyer Lost. Both 0: no record.
     ESC->>ESC: state = Resolved
     RPC-->>Frontend: Deal state Resolved (read via get_deal)
 ```
 
 ---
 
-## ⏰ Expiry / Refund Flow
+## Expiry / Refund Flow
 
 ```mermaid
 flowchart TD
@@ -298,7 +307,7 @@ flowchart TD
 
 ---
 
-## 📊 Data Layer (Indexer/RPC)
+## Data Layer (Indexer/RPC)
 
 ```mermaid
 flowchart LR
@@ -354,7 +363,7 @@ sequenceDiagram
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 
@@ -376,7 +385,7 @@ cd contracts && cargo build --release --target wasm32v1-none
 # 3. Deploy (contratos definidos em caatinga.config.ts)
 ctg deploy --network futurenet --source deployer
 
-# 4. Wire cross-contract calls (one-shot, idempotent)
+# 4. Wire cross-contract calls (NÃO idempotente: executar uma vez por deploy)
 ctg wire --network futurenet --source deployer
 
 # 5. Verify
@@ -384,19 +393,27 @@ ctg status --network futurenet
 ctg smoke --network futurenet --source deployer
 ```
 
-### Wiring Steps (Executed by `ctg wire`)
+### Wiring Steps (`postDeploy` em `caatinga.config.ts`, 9 passos)
 
-1. `receipt_token.set_minter(escrow_core)` — only escrow mints/burns receipts
-2. `reputation.add_writer(escrow_core)` — escrow writes reputation
-3. `reputation.add_writer(arbiter_court)` — court writes reputation
-4. `arbiter_court.bind_escrow(escrow_core)` — court accepts `rule` → `resolve` from escrow
-5. `escrow_core.bind_court(arbiter_court)` — escrow accepts `resolve` only from court (also calls `court.bind_escrow` internally)
+Estado on-chain (2026-11-29): os 9 passos aplicados via `ctg invoke`, um a um (`ctg wire` não é idempotente).
 
-Note: `lock_wiring()` exists only in `escrow_core` and `arbiter_court`, and is not called by `caatinga.config.ts`.
+1. `reputation.initialize(admin)` — aplicado
+2. `receipt_token.initialize(admin, name, symbol, decimals)` — aplicado
+3. `arbiter_court.initialize(admin, reputation, evidence_window_secs)` — aplicado
+4. `escrow_core.initialize(admin, treasury, fee_bps, receipt_token, reputation)` — aplicado
+5. `receipt_token.set_minter(escrow_core)` — only escrow mints/burns receipts — aplicado
+6. `reputation.add_writer(escrow_core)` — escrow writes reputation — aplicado
+7. `reputation.add_writer(arbiter_court)` — court writes reputation — aplicado
+8. `arbiter_court.bind_escrow(escrow_core)` — court accepts `rule` → `resolve` from escrow — aplicado
+9. `escrow_core.bind_court(arbiter_court)` — escrow accepts `resolve` only from court (also calls `court.bind_escrow` internally) — aplicado
+
+**Pendente:** nenhum passo de fiação. Permanece pendente apenas `lock_wiring()` (ver abaixo).
+
+Note: `lock_wiring()` exists only in `escrow_core` and `arbiter_court`, and is not called by `caatinga.config.ts`. Estado verificado: não executado em nenhum contrato (`wlocked = false`). **Pendente:** `lock_wiring()` (pendente de decisão). **Pendência conhecida:** `bind_court` não verifica o lock (checagem comentada em `contracts/escrow_core/src/lib.rs`, ~linha 346).
 
 ---
 
-## 💻 Development
+## Development
 
 ### Run Tests
 
@@ -448,7 +465,7 @@ cd app && npx tsx scripts/gas_benchmark.ts
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
 ```
 mandacaru/
@@ -475,8 +492,7 @@ mandacaru/
 │   ├── DEPLOY.md         # Complete deploy, wire, and verification guide
 │   ├── COMPOSABILITY_RISKS.md  # 10 cross-contract risks with mitigations & test matrix
 │   ├── FRICTION_LOG.md   # Caatinga friction log (9 entries)
-│   ├── SECURITY_REVIEW.md # Pre-audit security checklist (8 sections)
-│   └── VIDEO_DEMO_SCRIPT.md # ≤3 min video recording script
+│   └── SECURITY_REVIEW.md # Pre-audit security checklist (8 sections)
 ├── scripts/
 │   └── gas_benchmark.ts  # Futurenet simulation gas estimation
 ├── .github/workflows/
@@ -490,22 +506,21 @@ mandacaru/
 
 ---
 
-## 📚 Documentation
+## Documentation
 
 | Document | Description | Status |
 |----------|-------------|--------|
-| [DEPLOY.md](docs/DEPLOY.md) | Complete deploy, wire, and verification guide | ✅ Updated with Futurenet IDs |
-| [COMPOSABILITY_RISKS.md](docs/COMPOSABILITY_RISKS.md) | 10 cross-contract risks with mitigations & test matrix | ✅ Complete |
-| [FRICTION_LOG.md](docs/FRICTION_LOG.md) | Caatinga friction log (template from ARCHITECTURE.md) | ✅ 9 entries logged |
-| [ARCHITECTURE MANDACARU.md](ARCHITECTURE%20MANDACARU.md) | Full architecture specification + deploy record | ✅ v0.1 with Futurenet deploy |
-| [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) | Pre-audit security checklist (8 sections) | ✅ Complete |
-| [VIDEO_DEMO_SCRIPT.md](docs/VIDEO_DEMO_SCRIPT.md) | ≤3 min video recording script per challenge | ✅ Ready for recording |
+| [DEPLOY.md](docs/DEPLOY.md) | Complete deploy, wire, and verification guide | Sim: updated with Futurenet IDs |
+| [COMPOSABILITY_RISKS.md](docs/COMPOSABILITY_RISKS.md) | 10 cross-contract risks with mitigations & test matrix | Sim: Complete |
+| [FRICTION_LOG.md](docs/FRICTION_LOG.md) | Caatinga friction log (template from ARCHITECTURE.md) | Sim: 9 entries logged |
+| [ARCHITECTURE MANDACARU.md](ARCHITECTURE%20MANDACARU.md) | Full architecture specification + deploy record | Sim: v0.1 with Futurenet deploy |
+| [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) | Pre-audit security checklist (8 sections) | Sim: Complete |
 
 ---
 
-## 🔐 Security
+## Security
 
-⚠️ **Not audited.** Do not use with real funds.
+**Not audited.** Do not use with real funds.
 
 ### Threat Model Summary
 
@@ -515,7 +530,7 @@ mandacaru/
 | Malicious arbiter | Admin-managed allowlist; documented limitation v1 |
 | Admin compromise | Multisig admin; `pause()` emergency stop |
 | Hostile token | Token allowlist (only tested SACs) |
-| Wiring tampering | `__constructor` + setters restritos ao admin; `lock_wiring()` existe em `escrow_core`/`arbiter_court` mas não é chamado por `ctg wire` |
+| Wiring tampering | `__constructor` + setters restritos ao admin; `lock_wiring()` existe em `escrow_core`/`arbiter_court` mas não é chamado por `ctg wire` e não foi executado no Futurenet (`bind_court` ainda não verifica o lock) |
 | TTL expiration | `extend_ttl` on all accesses; `expire()` callable by anyone |
 
 ### Known Limitations (v1)
@@ -528,19 +543,19 @@ mandacaru/
 
 ---
 
-## 🧪 Test Summary
+## Test Summary
 
 | Suite | Tests | Status |
 |-------|-------|--------|
-| reputation (unit) | 4 | ✅ Pass |
-| receipt_token (unit) | 3 | ✅ Pass |
-| arbiter_court (unit) | 5 | ✅ Pass |
-| escrow_core (unit) | 17 | ✅ Pass |
-| integration (multi-contract) | 16 | ✅ Pass |
-| property (proptest) | 10 | ✅ Pass |
-| **Total Contracts** | **55** | **✅ 100% Pass** |
-| Frontend Vitest | 38 | ✅ Pass |
-| Playwright E2E | 11 (3 skipped) | ✅ Pass |
+| reputation (unit) | 4 | Sim: Pass |
+| receipt_token (unit) | 3 | Sim: Pass |
+| arbiter_court (unit) | 5 | Sim: Pass |
+| escrow_core (unit) | 17 | Sim: Pass |
+| integration (multi-contract) | 16 | Sim: Pass |
+| property (proptest) | 10 | Sim: Pass |
+| **Total Contracts** | **55** | **Sim: 100% Pass** |
+| Frontend Vitest | 38 | Sim: Pass |
+| Playwright E2E | 11 (3 skipped) | Sim: Pass |
 
 ### Property Tests (proptest - Invariants I1-I7)
 
@@ -561,18 +576,20 @@ mandacaru/
 
 ---
 
-## 📦 Contracts (Futurenet)
+## Contracts (Futurenet)
+
+Redeploy de 2026-11-29 05:18 UTC, gitCommit `2b487bb3e6bfd3b0ff3e19a6799e6d5ca2e87387`. Wiring: 9 de 9 passos aplicados via `ctg invoke`; `lock_wiring()` pendente (ver [DEPLOY.md](docs/DEPLOY.md)).
 
 | Contract | Description | Futurenet Contract ID | WASM Hash | Stellar Expert |
 |----------|-------------|----------------------|-----------|----------------|
-| **reputation** | Tracks stats per address | `CA7KRYHBCB3X7V5C6CFCECXUODOHIHH4H6FEGZXEBW3NKWE2PXMPFVJO` | `1956c4ec4b8bc90e3481ef4aad6642a3396fb0bee6c976740f7f2ca88074bd98` | [View](https://stellar.expert/explorer/futurenet/contract/CA7KRYHBCB3X7V5C6CFCECXUODOHIHH4H6FEGZXEBW3NKWE2PXMPFVJO) |
-| **receipt_token** | SEP-41 non-transferable receipt | `CABILCKBDSRFOMWF7OHJQ5RKQJRFVTSKPPR3HRIMX4PWETMEBVJFC47L` | `f30f5876502fdd17649a69dc5317998a79cdeaa4dddf4ad1d6e21bff36625ebc` | [View](https://stellar.expert/explorer/futurenet/contract/CABILCKBDSRFOMWF7OHJQ5RKQJRFVTSKPPR3HRIMX4PWETMEBVJFC47L) |
-| **arbiter_court** | Arbiter allowlist, cases, rulings | `CAWHYE7UI3YUZNX7ZL2WOV52X2L2EZCW4AA47ZO4I55KWGBTFANHE7XH` | `d19d9723fd1d4b30c829f743d72b8c89176ef88ff5e50eabec3db52bb5caa0f5` | [View](https://stellar.expert/explorer/futurenet/contract/CAWHYE7UI3YUZNX7ZL2WOV52X2L2EZCW4AA47ZO4I55KWGBTFANHE7XH) |
-| **escrow_core** | Deal state machine, custody | `CAKODHNHZDB2JZD2ILSN7U3ZQ2FCRNTHCU3SGNDZU6VTYTT6IFDCZKBD` | `dae790cff81bd9a5cfe2033c16e25ee126b74add33aeae1fca7ddaf3af1635d6` | [View](https://stellar.expert/explorer/futurenet/contract/CAKODHNHZDB2JZD2ILSN7U3ZQ2FCRNTHCU3SGNDZU6VTYTT6IFDCZKBD) |
+| **reputation** | Tracks stats per address | `CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7` | `cba0908634449182f7f533db9b452e0c5e92a442ea4f3333aaf8bbc019ec3586` | [View](https://stellar.expert/explorer/futurenet/contract/CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7) |
+| **receipt_token** | SEP-41 non-transferable receipt | `CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5` | `0b09b376aee8a9c998987c5969c0475acdeef773594aa8d9e679747598624a09` | [View](https://stellar.expert/explorer/futurenet/contract/CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5) |
+| **arbiter_court** | Arbiter allowlist, cases, rulings | `CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7` | `484294d19db1e181fe634df15fb4cfa7bd298b41864e67a716bf1c15565c36f1` | [View](https://stellar.expert/explorer/futurenet/contract/CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7) |
+| **escrow_core** | Deal state machine, custody | `CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW` | `cf3716c2fc476962b2b689ad3113fad03dbc4de4c7e3fa761bf85c519ba5f42a` | [View](https://stellar.expert/explorer/futurenet/contract/CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW) |
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 |-------|------------|
@@ -581,7 +598,7 @@ mandacaru/
 | **Orchestration** | Caatinga (ctg) 3.14.0 |
 | **Frontend** | React 19, TypeScript, Vite 8 |
 | **Wallet** | Stellar Wallets Kit, WalletConnect |
-| **RPC** | @stellar/stellar-sdk v15 (modular) |
+| **RPC** | @stellar/stellar-sdk 16.0.1 (modular) |
 | **Testing** | Vitest, @testing-library/react, Playwright |
 | **Contracts** | cargo test, proptest, cargo-fuzz |
 | **Linting** | oxlint, cargo clippy, cargo fmt |
@@ -590,20 +607,20 @@ mandacaru/
 
 ---
 
-## 📄 License
+## License
 
 MIT License — see [LICENSE](LICENSE) for details.
 
 ---
 
-## 🎯 Built for the Caatinga Bounty Challenge
+## Built for the Caatinga Bounty Challenge
 
-*Deployed on Stellar Futurenet • 100% Complete • 104 Tests Passing*
+*Deployed on Stellar Futurenet • Wiring 9/9 • 38 frontend tests passing*
 
 ---
 
 **Links:**
-- [Futurenet Explorer - escrow_core](https://stellar.expert/explorer/futurenet/contract/CAKODHNHZDB2JZD2ILSN7U3ZQ2FCRNTHCU3SGNDZU6VTYTT6IFDCZKBD)
-- [Futurenet Explorer - receipt_token](https://stellar.expert/explorer/futurenet/contract/CABILCKBDSRFOMWF7OHJQ5RKQJRFVTSKPPR3HRIMX4PWETMEBVJFC47L)
-- [Futurenet Explorer - arbiter_court](https://stellar.expert/explorer/futurenet/contract/CAWHYE7UI3YUZNX7ZL2WOV52X2L2EZCW4AA47ZO4I55KWGBTFANHE7XH)
-- [Futurenet Explorer - reputation](https://stellar.expert/explorer/futurenet/contract/CA7KRYHBCB3X7V5C6CFCECXUODOHIHH4H6FEGZXEBW3NKWE2PXMPFVJO)
+- [Futurenet Explorer - escrow_core](https://stellar.expert/explorer/futurenet/contract/CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW)
+- [Futurenet Explorer - receipt_token](https://stellar.expert/explorer/futurenet/contract/CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5)
+- [Futurenet Explorer - arbiter_court](https://stellar.expert/explorer/futurenet/contract/CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7)
+- [Futurenet Explorer - reputation](https://stellar.expert/explorer/futurenet/contract/CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7)

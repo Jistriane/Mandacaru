@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { parseAmount, TOKENS } from '../types/contracts';
 import { useWalletContext } from '../lib/WalletProvider';
 import { createDeal, isContractsConfigured } from '../lib/contracts';
+import { NETWORK_PASSPHRASE } from '../lib/network';
 
 interface CreateDealProps {
   address: string;
@@ -61,7 +62,7 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
         expiresAt,
         async (xdr: string) => {
           const result = await signTransaction(xdr, {
-            networkPassphrase: 'Test SDF Network ; September 2015',
+            networkPassphrase: NETWORK_PASSPHRASE,
             accountToSign: address,
           });
           return { signedTxXdr: result.signedTxXdr };

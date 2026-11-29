@@ -3,6 +3,7 @@ import type { Deal, DealState } from '../types/contracts';
 import { shortAddress, formatAmount } from '../types/contracts';
 import { useWalletContext } from '../lib/WalletProvider';
 import { fundDeal, markDelivered, releaseDeal, disputeDeal, expireDeal, isContractsConfigured } from '../lib/contracts';
+import { NETWORK_PASSPHRASE } from '../lib/network';
 
 interface DealCardProps {
   deal: Deal;
@@ -69,7 +70,7 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
     try {
       const signFn = async (xdr: string) => {
         const result = await signTransaction(xdr, {
-          networkPassphrase: 'Test SDF Network ; September 2015',
+          networkPassphrase: NETWORK_PASSPHRASE,
           accountToSign: address,
         });
         return { signedTxXdr: result.signedTxXdr };
@@ -220,7 +221,7 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
           )}
           {deal.settled && (
             <span className="text-xs text-green-600 dark:text-green-400 text-center py-1" role="status" aria-live="polite">
-              ✓ Settled
+              Settled
             </span>
           )}
         </div>

@@ -15,7 +15,7 @@
 | R3 | **Reentrância lógica** | Crítico | Baixo | Estados terminais, flag `settled`, idempotência | Dupla liquidação → falha |
 | R4 | **Token arbitrário** | Alto | Baixo | Allowlist de tokens (só SAC testados) | Testes com SAC nativo + token custom |
 | R5 | **Expiração de estado (TTL)** | Médio | Médio | `extend_ttl` em todo acesso; restore documentado | Avanço de ledger no teste |
-| R6 | **Fiação incorreta** | Alto | Baixo | One-shot, `lock_wiring`, evento `Wired`, verificação em `ctg status` | Testes negativos de bind |
+| R6 | **Fiação incorreta** | Alto | Baixo | One-shot (`__constructor`), `bind_*` restrito ao admin, evento `Wired`, verificação em `ctg status`; `lock_wiring` em `escrow_core`/`arbiter_court` (não acionado por `ctg wire`) | Testes negativos de bind |
 | R7 | **Centralização** | Médio | Alto | Admin multisig; painel de árbitros v2; limitações documentadas | Documentado |
 | R8 | **Acoplamento de falha** | Alto | Baixo | **Decisão:** fundos têm prioridade; `try_call` para reputation v2 | Teste com reputation falhando |
 | R9 | **Orçamento de recursos** | Médio | Baixo | Medição com simulação e `ctg estimate` | Teste caminho pesado (resolve) |
@@ -106,7 +106,7 @@
 **Mitigação:**
 - One-shot: `__constructor` inicializa admin atomicamente
 - `bind_*` só aceitam chamadas do admin
-- `lock_wiring()` impede refiação após fiação completa
+- `lock_wiring()` impede refiação em `escrow_core` e `arbiter_court` quando acionado; `ctg wire` não o chama, e no Futurenet ele não foi acionado (`wlocked = false`). `bind_court` (`escrow_core`) e `bind_escrow` (`arbiter_court`) verificam `wlocked` antes de gravar. Os demais contratos não possuem essa função.
 - Evento `Wired` emitido em cada passo
 - `ctg status` verifica bindings esperados vs atuais
 
@@ -178,7 +178,7 @@
 | 5 | Rule por árbitro não designado | arbiter_court | `rule` | Falha |
 | 6 | Rule antes do fim da janela | arbiter_court | `rule` | Falha |
 | 7 | Fund sem auth do comprador / valor divergente | escrow_core | `fund` | Falha |
-| 8 | Bind_* após lock_wiring | todos | `bind_*` | Falha |
+| 8 | Bind_* após lock_wiring | escrow_core, arbiter_court | `bind_*` | Falha |
 | 9 | Dispute com allowlist de árbitros vazia | escrow_core | `dispute` | Falha |
 | 10 | Dupla liquidação (release → resolve) | escrow_core | `release`/`resolve` | Falha |
 | 11 | Contrato reentrante mock | escrow_core | `release` | Falha |
@@ -193,21 +193,21 @@
 | I4 | Estados terminais não transitam | Unit (state machine) |
 | I5 | `split_bps ≤ 10000` | Unit (validation) |
 | I6 | Cada deposit liquidado no máximo uma vez | Integration |
-| I7 | Fiação só muda antes de lock_wiring | Unit (wiring) |
+| I7 | Fiação só muda antes de lock_wiring (escrow_core/arbiter_court) | Unit (wiring) |
 
 ---
 
 ## Quality Gates (Bloqueiam Release)
 
-- [ ] `cargo fmt --check` ✅
-- [ ] `cargo clippy -- -D warnings` ✅
-- [ ] `cargo test --locked` ✅ (45 testes)
-- [ ] Todos os testes da matriz de autorização negativa passam ✅
+- [ ] `cargo fmt --check`
+- [ ] `cargo clippy -- -D warnings`
+- [ ] `cargo test --locked` (45 testes)
+- [ ] Todos os testes da matriz de autorização negativa passam
 - [ ] Property tests das invariantes I1–I7 verdes
 - [ ] Build wasm reproduzível: `wasmHash` CI = `wasmHash` local
 - [ ] Zero advisories críticos (`cargo audit`, `cargo deny`)
 - [ ] Secret scan limpo
-- [ ] `ctg doctor`, `deploy`, `wire`, `status` limpos e **idempotentes** em testnet limpa
+- [ ] `ctg doctor`, `deploy`, `wire`, `status` limpos em testnet limpa (`wire` não é idempotente: executar uma vez por deploy; em redeploy, aplicar o wiring com `ctg invoke`)
 - [ ] Este documento atualizado
 
 ---

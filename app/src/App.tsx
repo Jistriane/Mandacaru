@@ -1,13 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { WalletConnect } from './components/WalletConnect';
 import { CreateDeal } from './components/CreateDeal';
 import { DealCard } from './components/DealCard';
-import { DisputeFlow } from './components/DisputeFlow';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { Deal } from './types/contracts';
 import { useWalletContext } from './lib/WalletProvider';
 import { getDealsForUser, isContractsConfigured, invalidateDealsCache } from './lib/contracts';
 import './App.css';
+
+const DisputeFlow = lazy(() =>
+  import('./components/DisputeFlow').then((module) => ({ default: module.DisputeFlow })),
+);
 
 function AppContent() {
   const { address } = useWalletContext();
@@ -225,13 +228,15 @@ function AppContent() {
 
         {/* Dispute Modal */}
         {disputeDeal && (
-          <DisputeFlow
-            deal={disputeDeal}
-            isArbiter={false}
-            onClose={() => setDisputeDeal(null)}
-            onAction={handleDisputeAction}
-            loadingAction={loadingAction}
-          />
+          <Suspense fallback={null}>
+            <DisputeFlow
+              deal={disputeDeal}
+              isArbiter={false}
+              onClose={() => setDisputeDeal(null)}
+              onAction={handleDisputeAction}
+              loadingAction={loadingAction}
+            />
+          </Suspense>
         )}
       </main>
 

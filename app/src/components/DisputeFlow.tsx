@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import type { Deal } from '../types/contracts';
 import { isContractsConfigured, submitEvidence, rule, getCaseIdByDealId } from '../lib/contracts';
 import { useWalletContext } from '../lib/WalletProvider';
+import { NETWORK_PASSPHRASE } from '../lib/network';
 
 interface DisputeFlowProps {
   deal: Deal;
@@ -70,7 +71,7 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
     try {
       const signFn = async (xdr: string) => {
         const result = await signTransaction(xdr, {
-          networkPassphrase: 'Test SDF Network ; September 2015',
+          networkPassphrase: NETWORK_PASSPHRASE,
           accountToSign: address,
         });
         return { signedTxXdr: result.signedTxXdr };
@@ -106,7 +107,7 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
     try {
       const signFn = async (xdr: string) => {
         const result = await signTransaction(xdr, {
-          networkPassphrase: 'Test SDF Network ; September 2015',
+          networkPassphrase: NETWORK_PASSPHRASE,
           accountToSign: address,
         });
         return { signedTxXdr: result.signedTxXdr };
@@ -264,7 +265,6 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
 
         {step === 'resolved' && (
           <div className="text-center py-8" role="status" aria-live="polite">
-            <div className="text-green-500 text-6xl mb-4" aria-hidden="true">✓</div>
             <h3 className="text-lg font-semibold">Dispute Resolved</h3>
             <p className="text-gray-600 dark:text-gray-400 mt-2">
               Funds have been distributed per the ruling.
