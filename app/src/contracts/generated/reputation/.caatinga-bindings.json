@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "contractId": "CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7",
-  "wasmHash": "cba0908634449182f7f533db9b452e0c5e92a442ea4f3333aaf8bbc019ec3586",
+  "contractId": "CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS",
+  "wasmHash": "83675289c315e74cdea8f0a2f29ecc43ceecafaa241ccacf1152d8c4d3b312ba",
   "network": "futurenet",
-  "generatedAt": "2026-11-29T05:19:57.887Z"
+  "generatedAt": "2026-11-29T11:23:47.306Z"
 }

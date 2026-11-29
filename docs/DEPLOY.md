@@ -35,23 +35,23 @@ stellar keys balance deployer --network futurenet
 
 ```bash
 # Na raiz do projeto
-cd contracts
-
-# Build all (ordem topológica respeitada pelo Cargo workspace)
-cargo build --release --target wasm32v1-none
+# soroban-sdk 28 bloqueia `cargo build` direto ("soroban-sdk requires stellar-cli v25.2.0+")
+stellar contract build
 
 # Verificar WASM hashes
-ls -la ../target/wasm32v1-none/release/*.wasm
+sha256sum target/wasm32v1-none/release/*.wasm
 ```
 
-**WASM Hashes Esperados (deploy de 2026-11-29 05:18 UTC, gitCommit `2b487bb3e6bfd3b0ff3e19a6799e6d5ca2e87387`):**
+Os hashes abaixo são do build mais recente (2026-11-29, rustc 1.100.0, stellar-cli 28.0.0, commit atual). Os hashes mudam a cada build se houver mudanças no código.
+
+**WASM Hashes (build atual, 2026-11-29):**
 
 | Contrato | WASM Hash |
 |----------|-----------|
-| reputation | `cba0908634449182f7f533db9b452e0c5e92a442ea4f3333aaf8bbc019ec3586` |
-| receipt_token | `0b09b376aee8a9c998987c5969c0475acdeef773594aa8d9e679747598624a09` |
-| arbiter_court | `484294d19db1e181fe634df15fb4cfa7bd298b41864e67a716bf1c15565c36f1` |
-| escrow_core | `cf3716c2fc476962b2b689ad3113fad03dbc4de4c7e3fa761bf85c519ba5f42a` |
+| reputation | `aff73f9a75dd9dc333fb19ff4759ae21ea6b645b5e3f9515d015df0955bc9bf1` |
+| receipt_token | `1a02b625a392a68c037067048721fc1288dec3e8776709f5125f5564971746ac` |
+| arbiter_court | `b7bc7a7d3d48f87c4612d383503ede1f7832200f9caa1303eb7309d434b38649` |
+| escrow_core | `6a699a56b17e1479e9ce0c0e3381bb2b6822599bdd6896425cce17f329909c8f` |
 
 ---
 
@@ -76,10 +76,10 @@ Artifacts updated: caatinga.artifacts.json
 
 | Contrato | Contract ID |
 |----------|-------------|
-| reputation | `CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7` |
-| receipt_token | `CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5` |
-| arbiter_court | `CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7` |
-| escrow_core | `CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW` |
+| reputation | `CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS` |
+| receipt_token | `CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL` |
+| arbiter_court | `CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT` |
+| escrow_core | `CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV` |
 
 ---
 
@@ -89,29 +89,30 @@ Artifacts updated: caatinga.artifacts.json
 ctg wire --network futurenet --source deployer
 ```
 
-**Passos de fiação (`postDeploy` em `caatinga.config.ts`, 9 passos):**
+**Passos de fiação (`postDeploy` em `caatinga.config.ts`, 9 hooks):**
 
-| # | Contrato | Método | Estado on-chain (2026-11-29, leitura) |
-|---|----------|--------|---------------------------------------|
-| 1 | reputation | `initialize` | Aplicado (inicializado) |
-| 2 | receipt_token | `initialize` | Aplicado (name `Receipt`, symbol `RCT`, decimals 18) |
-| 3 | arbiter_court | `initialize` | Aplicado (admin `GCNCDOCC...`, reputation `CDHRE7...`, janela 3600s) |
-| 4 | escrow_core | `initialize` | Aplicado (treasury = deployer, fee_bps 100) |
-| 5 | receipt_token | `set_minter(escrow_core)` | Aplicado (minter = `CCYIHD3...`) |
-| 6 | reputation | `add_writer(escrow_core)` | Aplicado |
-| 7 | reputation | `add_writer(arbiter_court)` | Aplicado (writers = escrow_core, arbiter_court) |
-| 8 | arbiter_court | `bind_escrow(escrow_core)` | Aplicado (escrow = `CCYIHD3...`) |
-| 9 | escrow_core | `bind_court(arbiter_court)` | Aplicado (court = `CCWV75...`) |
+| # | Contrato | Método | Observação |
+|---|----------|--------|------------|
+| 1 | receipt_token | `set_minter(escrow_core)` | Escape `\` obrigatório (ID `C...`) |
+| 2 | reputation | `add_writer(escrow_core)` | |
+| 3 | reputation | `add_writer(arbiter_court)` | |
+| 4 | arbiter_court | `bind_escrow(escrow_core)` | |
+| 5 | escrow_core | `bind_court(arbiter_court)` | |
+| 6 | escrow_core | `set_token_allowed(USDC, true)` | Sem isso: "Token not allowed" |
+| 7 | arbiter_court | `add_arbiter(G...)` | Sem isso: "No arbiters available" |
+| 8 | escrow_core | `lock_wiring()` | Irreversível (`wlocked = true`) |
+| 9 | arbiter_court | `lock_wiring()` | Irreversível (`wlocked = true`) |
 
-A fiação foi aplicada em 2026-11-29 com `ctg invoke`, passo a passo, porque `ctg wire` não é idempotente: a re-execução do `reputation.initialize` falha com `WasmVm, InvalidAction` quando o contrato já foi inicializado. O `reputation.initialize` já estava aplicado e foi pulado.
+Os `initialize`/`__constructor` ficam em `deployArgs` (não são hooks). `reputation` recebe `admin` no deploy.
 
-`ctg wire` não chama `lock_wiring()`. Essa função existe apenas em `escrow_core` e `arbiter_court` e não faz parte do `caatinga.config.ts`. Estado verificado: `lock_wiring()` não foi executado em nenhum contrato (`wlocked = false` em `escrow_core` e `arbiter_court`). Portanto a fiação não está travada on-chain, e `bind_*`, `add_writer` e `set_minter` podem ser chamados novamente pelo admin.
+**Armadilhas conhecidas**
 
-**Pendência conhecida:** `bind_court` não verifica o lock. A checagem está comentada em `contracts/escrow_core/src/lib.rs` (~linha 346), então `bind_court` permanece chamável mesmo após `lock_wiring()`. Corrigir antes de travar a fiação.
-
-**Pendente:** `lock_wiring()` em `escrow_core` e `arbiter_court` (pendente de decisão).
+- `ctg wire` não é idempotente: após `lock_wiring`, re-executar hooks de `bind_*`/`add_*` falha. Não re-rodar `ctg wire` depois da primeira fiação completa sem antes validar o estado.
+- IDs `C...` em `args` precisam do escape `\` (`"\\${contracts.escrow_core.contractId}"` ou `"\\C..."`), senão o ctg tenta resolver como alias (`CAATINGA_ADDRESS_ALIAS_UNRESOLVED`).
+- `lock_wiring` é irreversível. Confirmação definitiva: ler `wlocked` on-chain ou ver erro nomeado. Hoje há apenas indício forte: `bind_court` e `bind_escrow` com `--send=no` retornam `VM call trapped: UnreachableCodeReached`.
 
 ---
+
 
 ## Verificação (ctg status + ctg smoke)
 
@@ -128,21 +129,22 @@ ctg smoke --network futurenet --source deployer
 Project: mandacaru
 Network: futurenet
 CONTRACT       CONTRACT ID  WASM HASH  DEPLOYED  BINDINGS  DEPS
-reputation     CDHRE…GG7    cba09086   Sim       Sim       —
-receipt_token  CBD2S…6EY5   0b09b376   Sim       Sim       —
-arbiter_court  CCWV7…YTB7   484294d1   Sim       Sim       reputation
-escrow_core    CCYIH…FOERYW cf3716c2   Sim       Sim       receipt_token, reputation, arbiter_court
+reputation     CBNHM…7QUS   83675289   ✓         fresh     —
+receipt_token  CDPAA…MYDL   f5550cbe   ✓         fresh     —
+arbiter_court  CD7IZ…LSUT   06d8ed38   ✓         fresh     reputation
+escrow_core    CB4NZ…AOXV   21ba6c3e   ✓         fresh     receipt_token, reputation, arbiter_court
 ```
 
-Estado atual (2026-11-29): os 9 passos de fiação foram aplicados (ver seção "Deploy"). `ctg status` deve ser reexecutado para confirmar a leitura on-chain.
+Estado atual (2026-11-29): `ctg status -n futurenet` confirmou os 4 contratos implantados com os hashes acima. Os 9 passos de fiação foram aplicados (ver seção "Wire").
 
 ---
 
 ## Testes de Integração
 
 ```bash
-# Testes nativos (x86_64)
+# Testes nativos (x86_64). Sem --target o cargo usa wasm32v1-none (.cargo/config.toml) e falha.
 cargo test --workspace --lib --target x86_64-unknown-linux-gnu
+cargo test -p mandacaru-integration-tests --target x86_64-unknown-linux-gnu
 
 # Testes específicos
 cargo test -p reputation --lib --target x86_64-unknown-linux-gnu
@@ -151,7 +153,7 @@ cargo test -p arbiter_court --lib --target x86_64-unknown-linux-gnu
 cargo test -p escrow_core --lib --target x86_64-unknown-linux-gnu
 ```
 
-**Total:** 45 testes passando (4 + 3 + 5 + 17 + 16 integration)
+**Total:** 55 testes passando em 2026-11-29 (4 + 3 + 5 + 17 unit, 16 integration, 10 property)
 
 ---
 
@@ -174,13 +176,26 @@ npm run build
 npm run dev
 ```
 
-**Variáveis necessárias (.env.local):**
+**O frontend agora é configurável por variáveis de ambiente** — não está mais fixo em Testnet. Configure as variáveis no `.env.local`:
+
 ```env
-VITE_ESCROW_CORE=CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW
-VITE_ARBITER_COURT=CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7
-VITE_RECEIPT_TOKEN=CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5
-VITE_REPUTATION=CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7
+# Network Configuration (defaults to Futurenet — where contracts are deployed)
+VITE_NETWORK=futurenet
+VITE_RPC_URL=https://rpc-futurenet.stellar.org
+VITE_HORIZON_URL=https://horizon-futurenet.stellar.org
+VITE_NETWORK_PASSPHRASE=Test SDF Future Network ; October 2022
+
+# Contract addresses (populated after caatinga deploy)
+VITE_ESCROW_CORE=CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV
+VITE_ARBITER_COURT=CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT
+VITE_RECEIPT_TOKEN=CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL
+VITE_REPUTATION=CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS
+
+# WalletConnect Project ID (get from https://cloud.walletconnect.com)
 VITE_WALLETCONNECT_PROJECT_ID=demo-project-id
+
+# Token used by the CreateDeal form (default: Futurenet USDC). Must be allowed via escrow_core.set_token_allowed
+VITE_USDC_TOKEN=
 ```
 
 ---
@@ -189,10 +204,10 @@ VITE_WALLETCONNECT_PROJECT_ID=demo-project-id
 
 | Contrato | Link |
 |----------|------|
-| reputation | https://stellar.expert/explorer/futurenet/contract/CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7 |
-| receipt_token | https://stellar.expert/explorer/futurenet/contract/CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5 |
-| arbiter_court | https://stellar.expert/explorer/futurenet/contract/CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7 |
-| escrow_core | https://stellar.expert/explorer/futurenet/contract/CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW |
+| reputation | https://stellar.expert/explorer/futurenet/contract/CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS |
+| receipt_token | https://stellar.expert/explorer/futurenet/contract/CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL |
+| arbiter_court | https://stellar.expert/explorer/futurenet/contract/CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT |
+| escrow_core | https://stellar.expert/explorer/futurenet/contract/CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV |
 
 ---
 
@@ -211,30 +226,31 @@ A conta `deployer` precisa ter saldo XLM no Futurenet. Use `stellar keys fund de
 O WASM foi compilado com configuração de memória diferente. Re-deploy necessário (não upgrade).
 
 ### Contrato já inicializado
-O `ctg deploy` é idempotente. Se o contrato já existe, ele pula. Use `ctg upgrade` para novo WASM (com mesma config de memória).
+O `ctg deploy` pula contratos já registrados em `caatinga.artifacts.json`. O `initialize()` não é idempotente: a segunda chamada falha com `Already initialized`. Se o contrato já existe, ele pula. Use `ctg upgrade` para novo WASM (com mesma config de memória).
 
 ### Bindings não aparecem no status
-Estado atual (2026-11-29): fiação completa (9 passos aplicados via `ctg invoke`). `ctg wire` não é idempotente: reexecutá-lo falha em `reputation.initialize` já inicializado. Para reaplicar, use `ctg invoke` por passo. `lock_wiring()` não foi chamado em `escrow_core` nem em `arbiter_court`.
+Estado atual (2026-11-29): fiação completa (9 passos aplicados via `ctg wire`, incluindo `lock_wiring` em `escrow_core` e `arbiter_court`). `ctg wire` não é idempotente: reexecutá-lo falha em `reputation.initialize` já inicializado. Para reaplicar, use `ctg invoke` por passo. A confirmação de `lock_wiring` é um indício forte, não prova definitiva (ver "Armadilhas conhecidas").
 
 ---
 
 ## Checklist de Deploy Completo
 
 - [x] `ctg doctor --network futurenet --source deployer` — Sim
-- [x] `cargo build --release --target wasm32v1-none` — Sim
+- [x] `stellar contract build` — Sim (`cargo build` direto é bloqueado pelo soroban-sdk 28)
 - [x] `ctg deploy --network futurenet --source deployer` — Sim
 - [x] `ctg wire --network futurenet --source deployer` — Aplicado por etapas via `ctg invoke` (9 passos; `ctg wire` completo não é reexecutável)
 - [ ] `ctg status --network futurenet` — Pendente de reexecução
-- [x] `ctg smoke --network futurenet --source deployer` — Sim
+- [x] `ctg smoke --network futurenet --source deployer` — Sim (só lê `version()` dos 4 contratos)
+- [ ] `escrow_core.set_token_allowed` e `arbiter_court.add_arbiter` — sem registro [VERIFICAR]
 - [ ] `lock_wiring()` em `escrow_core` e `arbiter_court` — Pendente de decisão (não executado; `wlocked = false` em ambos)
 - [x] `cargo test --workspace --lib --target x86_64-unknown-linux-gnu` — Sim (29 unit)
 - [x] `cargo test -p mandacaru-integration-tests --test integration --target x86_64-unknown-linux-gnu` — Sim (16 integration)
 - [x] `cargo test -p mandacaru-integration-tests --test property_tests --target x86_64-unknown-linux-gnu` — Sim (10 property)
 - [x] `cd app && npm run build` — Sim
 - [x] `cd app && npm run test:run` — Sim (38 Vitest)
-- [x] `cd app && npx playwright test` — Sim (11 E2E)
+- [x] `cd app && npx playwright test` — 11 pass, 3 skip em 2026-11-29
 - [x] `caatinga.artifacts.json` commitado — Sim
-- [x] `.env.local` do frontend atualizado — Sim
+- [x] `.env.local` do frontend — Configurado para Futurenet
 - [x] Documentação atualizada com Contract IDs e WASM Hashes — Sim
-- [x] Data Layer: `getDealsForUser`, `getCaseIdByDealId` + cache TTL 30s — Sim
+- [x] Data Layer: `getDealsForUser`, `getCaseIdByDealId` + cache TTL 30s — código corrigido (`get_deal` usa `expect` com TTL); leitura on-chain ainda não validada pelo frontend
 - [x] Security Review: docs/SECURITY_REVIEW.md — Sim

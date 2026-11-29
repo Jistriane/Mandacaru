@@ -1,6 +1,6 @@
 # Caatinga Friction Log — Mandacaru
 
-> **Template from:** ARCHITECTURE MANDACARU.md §11.2  
+> **Template from:** ARCHITECTURE MANDACARU.md §11.2 (arquivo local, não versionado)  
 > **Period:** 2026-11-27 (deploy day)
 
 ---
@@ -25,10 +25,10 @@
 | Severity | Count |
 |----------|-------|
 | Bloqueante | 3 |
-| Alta | 2 |
+| Alta | 1 |
 | Média | 3 |
 | Baixa | 1 |
-| **Total** | **9** |
+| **Total** | **8** |
 
 ---
 
@@ -48,9 +48,9 @@
 
 | Date | Item | Resolution |
 |------|------|------------|
-| 2026-11-27 | `rand` dev-dependency | Removido de todos os 4 `Cargo.toml`; testes usam `Env::default()` |
+| 2026-11-27 | `rand` dev-dependency | Removido de 3 `Cargo.toml`; `contracts/escrow_core/Cargo.toml` ainda declara `rand` em `[dev-dependencies]` (só compila no target nativo) |
 | 2026-11-27 | Stellar SDK imports | Corrigidos para entrypoints modulares (`/rpc`, `/contract`, `stellar-base`) |
-| 2026-11-27 | `get_deal` ausente | Adicionado ao `escrow_core`, rebuild + re-deploy |
+| 2026-11-27 | `get_deal` ausente | Adicionado ao `escrow_core`, rebuild + re-deploy. Revisão 2026-11-29: `get_deal` foi corrigido (`expect` com TTL estendido, sem `unwrap`) e o contrato foi reimplantado na Futurenet. Falha restante: chave inexistente retorna trap sem mensagem (`deal not found` não chega ao cliente como erro nomeado) |
 | 2026-11-27 | Frontend env vars | `.env.local` criado com 4 contract IDs do Futurenet |
 
 ---
@@ -59,5 +59,6 @@
 
 - [ ] `ctg generate` bindings TypeScript para frontend type-safe
 - [ ] Upgrade path testado para escrow_core (requer re-deploy por incompatibilidade de memória)
-- [ ] `getDealsForUser` consulta eventos `DealCreated` via RPC, mas só retorna dados após redeploy com os eventos (deploy atual na Futurenet não emite)
+- [ ] `getDealsForUser` consulta eventos `DealCreated` via RPC. O código do commit do deploy (`2b487bb`) já emite o evento [VERIFICAR on-chain]. Revisão 2026-11-29: a causa de `get_deal` falhar foi corrigida; a lista só deve ficar vazia se não houver eventos `DealCreated` no RPC. Validar no frontend com a carteira conectada
+- [ ] Build de contrato: README, DEPLOY.md e `ci.yml` ainda usavam `cargo build`; trocado por `stellar contract build` na documentação (o `ci.yml` precisa de ajuste)
 - [ ] Dispute flow completo: `submit_evidence` + `rule` testados em produção

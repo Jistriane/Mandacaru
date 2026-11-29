@@ -22,28 +22,28 @@ fn setup_escrow(env: &Env) -> (Address, EscrowCoreClient<'_>, Address, Address) 
     let treasury = Address::generate(env);
 
     // Deploy Reputation
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation_client = ReputationClient::new(env, &reputation_id);
-    reputation_client.initialize(&admin);
 
     // Deploy ReceiptToken
-    let receipt_token_id = env.register(ReceiptTokenContract, ());
-    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
     let name = String::from_str(env, "Mandacaru Receipt");
     let symbol = String::from_str(env, "MREC");
     let decimals = 7_u32;
-    receipt_token_client.initialize(&admin, &name, &symbol, &decimals);
+    let receipt_token_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
+    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
 
     // Deploy EscrowCore
-    let escrow_id = env.register(escrow_core::EscrowCoreContract, ());
-    let escrow_client = EscrowCoreClient::new(env, &escrow_id);
-    escrow_client.initialize(
-        &admin,
-        &treasury,
-        &100_u32,
-        &receipt_token_id,
-        &reputation_id,
+    let escrow_id = env.register(
+        escrow_core::EscrowCoreContract,
+        (
+            &admin,
+            &treasury,
+            &100_u32,
+            &receipt_token_id,
+            &reputation_id,
+        ),
     );
+    let escrow_client = EscrowCoreClient::new(env, &escrow_id);
 
     // Set escrow as minter for receipt token
     receipt_token_client.set_minter(&escrow_id);
@@ -59,6 +59,7 @@ fn setup_escrow(env: &Env) -> (Address, EscrowCoreClient<'_>, Address, Address) 
 }
 
 // Mock token for testing
+#[allow(dead_code, unused_variables)]
 mod mock_token {
     use soroban_sdk::{contract, contractclient, contractimpl, Address, Env};
 
@@ -67,15 +68,16 @@ mod mock_token {
 
     #[contractimpl]
     impl MockTokenContract {
-        pub fn __constructor(env: Env, admin: Address) {
+        pub fn __constructor(_env: Env, admin: Address) {
             admin.require_auth();
         }
-        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        pub fn transfer(_env: Env, from: Address, _to: Address, _amount: i128) {
             from.require_auth();
         }
     }
 
     #[contractclient(name = "MockTokenClient")]
+    #[allow(dead_code)]
     pub trait MockTokenClientTrait {
         fn __constructor(env: Env, admin: &Address);
         fn transfer(env: Env, from: &Address, to: &Address, amount: &i128);
@@ -88,9 +90,8 @@ fn setup_receipt_token(env: &Env) -> (Address, ReceiptTokenClient<'_>) {
     let symbol = String::from_str(env, "MREC");
     let decimals = 7_u32;
 
-    let receipt_id = env.register(ReceiptTokenContract, ());
+    let receipt_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
     let receipt_client = ReceiptTokenClient::new(env, &receipt_id);
-    receipt_client.initialize(&admin, &name, &symbol, &decimals);
 
     (admin, receipt_client)
 }
@@ -98,21 +99,29 @@ fn setup_receipt_token(env: &Env) -> (Address, ReceiptTokenClient<'_>) {
 fn setup_reputation(env: &Env) -> (Address, ReputationClient<'_>) {
     let admin = Address::generate(env);
 
-    let rep_id = env.register(ReputationContract, ());
+    let rep_id = env.register(ReputationContract, (&admin,));
     let rep_client = ReputationClient::new(env, &rep_id);
-    rep_client.initialize(&admin);
 
     (admin, rep_client)
 }
 
+#[allow(dead_code)]
 fn setup_arbiter_court(env: &Env) -> (Address, ArbiterCourtClient<'_>) {
     let admin = Address::generate(env);
     let reputation = Address::generate(env);
     let evidence_window_secs = 48 * 3600; // 48 hours
+    let dispute_timeout_secs = 24 * 3600; // 24 hours
 
-    let court_id = env.register(arbiter_court::ArbiterCourtContract, ());
+    let court_id = env.register(
+        arbiter_court::ArbiterCourtContract,
+        (
+            &admin,
+            &reputation,
+            &evidence_window_secs,
+            &dispute_timeout_secs,
+        ),
+    );
     let court_client = ArbiterCourtClient::new(env, &court_id);
-    court_client.initialize(&admin, &reputation, &evidence_window_secs);
 
     (admin, court_client)
 }

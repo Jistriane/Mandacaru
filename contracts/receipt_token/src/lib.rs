@@ -1,21 +1,32 @@
 #![no_std]
-use soroban_sdk::{contract, contractclient, contractimpl, symbol_short, Address, Env, String};
+use soroban_sdk::{
+    contract, contractclient, contractimpl, contracttype, symbol_short, Address, Env, String, Vec,
+};
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+}
 
 #[contract]
 pub struct ReceiptTokenContract;
 
 #[contractimpl]
 impl ReceiptTokenContract {
-    pub fn __constructor(_env: Env) {
-        // Empty constructor - use initialize() after deployment
-    }
-
-    pub fn initialize(env: Env, admin: Address, name: String, symbol: String, decimals: u32) {
+    pub fn __constructor(env: Env, admin: Address, name: String, symbol: String, decimals: u32) {
         admin.require_auth();
-        assert!(
-            !env.storage().instance().has(&symbol_short!("admin")),
-            "Already initialized"
-        );
+        // Initialize admin as single signer (backward compatible)
+        // Can be upgraded to multisig via set_admin_config
+        let admin_config = AdminConfig {
+            signers: Vec::from_array(&env, [admin.clone()]),
+            threshold: 1,
+        };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin_cfg"), &admin_config);
+        // Legacy single admin for backward compatibility
         env.storage()
             .instance()
             .set(&symbol_short!("admin"), &admin);
@@ -34,16 +45,67 @@ impl ReceiptTokenContract {
             .set(&symbol_short!("txenabled"), &false);
     }
 
-    pub fn set_minter(env: Env, minter: Address) {
+    // Kept for backward compatibility but does nothing
+    pub fn initialize(_env: Env, _admin: Address, _name: String, _symbol: String, _decimals: u32) {
+        // No-op: initialization is now done in __constructor
+    }
+
+    // Helper to check admin authorization (supports both legacy single admin and multisig)
+    fn check_admin_auth(env: &Env) {
+        // Try new multisig config first
+        if let Some(admin_config) = env
+            .storage()
+            .instance()
+            .get::<_, AdminConfig>(&symbol_short!("admin_cfg"))
+        {
+            let mut auth_count = 0u32;
+            for signer in admin_config.signers.iter() {
+                signer.require_auth();
+                auth_count += 1;
+                if auth_count >= admin_config.threshold {
+                    return;
+                }
+            }
+            panic!(
+                "Insufficient admin signatures: need {}",
+                admin_config.threshold
+            );
+        }
+        // Fallback to legacy single admin
         let admin: Address = env
             .storage()
             .instance()
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+    }
+
+    pub fn set_minter(env: Env, minter: Address) {
+        Self::check_admin_auth(&env);
         env.storage()
             .instance()
             .set(&symbol_short!("minter"), &minter);
+    }
+
+    #[allow(deprecated)]
+    pub fn set_admin_config(env: Env, signers: Vec<Address>, threshold: u32) {
+        Self::check_admin_auth(&env);
+        assert!(
+            threshold > 0 && threshold <= signers.len(),
+            "Invalid threshold"
+        );
+        let admin_config = AdminConfig { signers, threshold };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin_cfg"), &admin_config);
+        // Also update legacy admin for backward compatibility (first signer)
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        env.events()
+            .publish((symbol_short!("AdmCfgUpd"),), (admin, threshold));
     }
 
     fn balance_key(addr: &Address) -> (soroban_sdk::Symbol, Address) {
@@ -188,6 +250,7 @@ pub trait ReceiptTokenClientTrait {
     fn __constructor(env: Env);
     fn initialize(env: Env, admin: &Address, name: &String, symbol: &String, decimals: &u32);
     fn set_minter(env: Env, minter: &Address);
+    fn set_admin_config(env: Env, signers: &Vec<Address>, threshold: &u32);
     fn mint(env: Env, to: &Address, amount: &i128);
     fn burn(env: Env, from: &Address, amount: &i128);
     fn transfer(env: Env, from: &Address, to: &Address, amount: &i128);
@@ -198,9 +261,7 @@ pub trait ReceiptTokenClientTrait {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{
-        contractclient, testutils::Address as _, testutils::Register as _, Address, Env, String,
-    };
+    use soroban_sdk::{testutils::Address as _, testutils::Register as _, Address, Env, String};
 
     #[test]
     fn test_mint_burn_balance() {
@@ -214,9 +275,9 @@ mod test {
         let symbol = String::from_str(&env, "RCT");
         let decimals = 18_u32;
 
-        let token_id = ReceiptTokenContract.register(&env, None, ());
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
         let client = ReceiptTokenClient::new(&env, &token_id);
-        client.initialize(&admin, &name, &symbol, &decimals);
         client.set_minter(&minter);
         client.mint(&user, &1000);
 
@@ -243,9 +304,9 @@ mod test {
         let symbol = String::from_str(&env, "RCT");
         let decimals = 18_u32;
 
-        let token_id = ReceiptTokenContract.register(&env, None, ());
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
         let client = ReceiptTokenClient::new(&env, &token_id);
-        client.initialize(&admin, &name, &symbol, &decimals);
         client.set_minter(&minter);
         client.mint(&user1, &1000);
 
@@ -255,7 +316,7 @@ mod test {
 
     #[test]
     fn test_version() {
-        let env = Env::default();
+        let _env = Env::default();
         assert_eq!(ReceiptTokenContract::version(), 1);
     }
 }

@@ -7,7 +7,7 @@
 use soroban_sdk::{
     contractclient,
     testutils::{Address as _, Ledger, Register as _},
-    Address, BytesN, Env, String, Vec,
+    Address, BytesN, Env, String,
 };
 
 // Contract types
@@ -26,9 +26,7 @@ use reputation::ReputationClient;
 // MOCK TOKEN CONTRACT (SEP-41 compatible for testing)
 // ============================================================================
 mod mock_token {
-    use soroban_sdk::{
-        contract, contractclient, contractimpl, contracttype, Address, Env, String, Vec,
-    };
+    use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, String};
 
     #[contracttype]
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -162,6 +160,7 @@ pub trait MockTokenClientTrait {
 // ============================================================================
 
 /// Deployed contract addresses and clients
+#[allow(dead_code)]
 struct DeployedContracts {
     reputation_id: Address,
     reputation: ReputationClient<'static>,
@@ -183,33 +182,35 @@ fn setup_all_contracts(env: &Env) -> DeployedContracts {
     let fee_bps = 100_u32; // 1% fee
 
     // Deploy Reputation
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation = ReputationClient::new(env, &reputation_id);
-    reputation.initialize(&admin);
 
     // Deploy ReceiptToken
-    let receipt_token_id = env.register(ReceiptTokenContract, ());
-    let receipt_token = ReceiptTokenClient::new(env, &receipt_token_id);
     let name = String::from_str(env, "Mandacaru Receipt");
     let symbol = String::from_str(env, "MDR");
     let decimals = 18_u32;
-    receipt_token.initialize(&admin, &name, &symbol, &decimals);
+    let receipt_token_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
+    let receipt_token = ReceiptTokenClient::new(env, &receipt_token_id);
 
     // Deploy ArbiterCourt
-    let arbiter_court_id = env.register(ArbiterCourtContract, ());
+    let arbiter_court_id = env.register(
+        ArbiterCourtContract,
+        (&admin, &reputation_id, &3600_u64, &86400_u64),
+    );
     let arbiter_court = ArbiterCourtClient::new(env, &arbiter_court_id);
-    arbiter_court.initialize(&admin, &reputation_id, &3600_u64);
 
     // Deploy EscrowCore
-    let escrow_core_id = env.register(EscrowCoreContract, ());
-    let escrow_core = EscrowCoreClient::new(env, &escrow_core_id);
-    escrow_core.initialize(
-        &admin,
-        &treasury,
-        &fee_bps,
-        &receipt_token_id,
-        &reputation_id,
+    let escrow_core_id = env.register(
+        EscrowCoreContract,
+        (
+            &admin,
+            &treasury,
+            &fee_bps,
+            &receipt_token_id,
+            &reputation_id,
+        ),
     );
+    let escrow_core = EscrowCoreClient::new(env, &escrow_core_id);
 
     // Deploy Mock Token for testing
     let test_token_id = mock_token::MockTokenContract.register(
@@ -480,9 +481,12 @@ fn test_dispute_flow_split_ruling() {
 
     let buyer_receipt = contracts.receipt_token.balance(&buyer);
     let seller_receipt = contracts.receipt_token.balance(&seller);
-    // 50% to seller = 500, 1% fee = 10, buyer gets 490
-    assert_eq!(buyer_receipt, 490);
-    assert_eq!(seller_receipt, 500);
+    // fee = 1000 * 100 / 10000 = 10
+    // amount_after_fee = 1000 - 10 = 990
+    // seller_share = 990 * 5000 / 10000 = 495
+    // buyer_refund = 990 - 495 = 495
+    assert_eq!(buyer_receipt, 495);
+    assert_eq!(seller_receipt, 495);
 }
 
 // ============================================================================
@@ -879,15 +883,15 @@ fn test_receipt_token_adjusted_on_resolve() {
 
     let buyer_receipt = contracts.receipt_token.balance(&buyer);
     let seller_receipt = contracts.receipt_token.balance(&seller);
-    // 60% to seller = 600, 40% to buyer = 400 (minus 1% fee = 10)
-    // seller_share = 1000 * 6000 / 10000 = 600
     // fee = 1000 * 100 / 10000 = 10
-    // buyer_refund = 1000 - 10 - 600 = 390
-    assert_eq!(buyer_receipt, 390);
-    assert_eq!(seller_receipt, 600);
+    // amount_after_fee = 1000 - 10 = 990
+    // seller_share = 990 * 6000 / 10000 = 594
+    // buyer_refund = 990 - 594 = 396
+    assert_eq!(buyer_receipt, 396);
+    assert_eq!(seller_receipt, 594);
 
     let total_supply = contracts.receipt_token.total_supply();
-    assert_eq!(total_supply, 990); // 390 + 600 (fee not minted as receipt)
+    assert_eq!(total_supply, 990); // 396 + 594 (fee not minted as receipt)
 }
 
 #[test]

@@ -6,33 +6,37 @@ export default defineConfig({
   contracts: {
     reputation: {
       path: "./contracts/reputation",
-      wasm: "./target/wasm32v1-none/release/reputation.wasm"
+      wasm: "./target/wasm32v1-none/release/reputation.wasm",
+      deployArgs: { admin: "${source.address}" }
     },
     receipt_token: {
       path: "./contracts/receipt_token",
-      wasm: "./target/wasm32v1-none/release/receipt_token.wasm"
+      wasm: "./target/wasm32v1-none/release/receipt_token.wasm",
+      deployArgs: { admin: "${source.address}", name: "Receipt", symbol: "RCT", decimals: 18 }
     },
     arbiter_court: {
       path: "./contracts/arbiter_court",
       wasm: "./target/wasm32v1-none/release/arbiter_court.wasm",
-      dependsOn: ["reputation"]
+      dependsOn: ["reputation"],
+      deployArgs: { admin: "${source.address}", reputation: "${contracts.reputation.contractId}", evidence_window_secs: 3600, dispute_timeout_secs: 86400 }
     },
     escrow_core: {
       path: "./contracts/escrow_core",
       wasm: "./target/wasm32v1-none/release/escrow_core.wasm",
-      dependsOn: ["receipt_token", "reputation", "arbiter_court"]
+      dependsOn: ["receipt_token", "reputation", "arbiter_court"],
+      deployArgs: { admin: "${source.address}", treasury: "${source.address}", fee_bps: 100, receipt_token: "${contracts.receipt_token.contractId}", reputation: "${contracts.reputation.contractId}" }
     }
   },
   postDeploy: [
-    { contract: "reputation", method: "initialize", args: { admin: "${source.address}" } },
-    { contract: "receipt_token", method: "initialize", args: { admin: "${source.address}", name: "\\Receipt", symbol: "\\RCT", decimals: 18 } },
-    { contract: "arbiter_court", method: "initialize", args: { admin: "${source.address}", reputation: "${contracts.reputation.contractId}", evidence_window_secs: 3600 } },
-    { contract: "escrow_core", method: "initialize", args: { admin: "${source.address}", treasury: "${source.address}", fee_bps: 100, receipt_token: "${contracts.receipt_token.contractId}", reputation: "${contracts.reputation.contractId}" } },
-    { contract: "receipt_token", method: "set_minter", args: { minter: "${contracts.escrow_core.contractId}" } },
-    { contract: "reputation", method: "add_writer", args: { writer: "${contracts.escrow_core.contractId}" } },
-    { contract: "reputation", method: "add_writer", args: { writer: "${contracts.arbiter_court.contractId}" } },
-    { contract: "arbiter_court", method: "bind_escrow", args: { escrow: "${contracts.escrow_core.contractId}" } },
-    { contract: "escrow_core", method: "bind_court", args: { court: "${contracts.arbiter_court.contractId}" } }
+    { contract: "receipt_token", method: "set_minter", args: { minter: "\\${contracts.escrow_core.contractId}" } },
+    { contract: "reputation", method: "add_writer", args: { writer: "\\${contracts.escrow_core.contractId}" } },
+    { contract: "reputation", method: "add_writer", args: { writer: "\\${contracts.arbiter_court.contractId}" } },
+    { contract: "arbiter_court", method: "bind_escrow", args: { escrow: "\\${contracts.escrow_core.contractId}" } },
+    { contract: "escrow_core", method: "bind_court", args: { court: "\\${contracts.arbiter_court.contractId}" } },
+    { contract: "escrow_core", method: "set_token_allowed", args: { token: "\\CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", allowed: true } },
+    { contract: "arbiter_court", method: "add_arbiter", args: { arbiter: "GCMF6NK66544JE7QM5S7I7M4AR5TXAWGLGAUQS2TLIOPL72WEII3K62Y" } },
+    { contract: "escrow_core", method: "lock_wiring", args: {} },
+    { contract: "arbiter_court", method: "lock_wiring", args: {} }
   ],
   smoke: {
     reads: [

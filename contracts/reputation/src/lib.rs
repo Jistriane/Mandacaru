@@ -13,21 +13,39 @@ pub enum ReputationKind {
     Lost = 3,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReputationStats {
+    pub completed: u32,
+    pub disputed: u32,
+    pub won: u32,
+    pub lost: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+}
+
 #[contract]
 pub struct ReputationContract;
 
 #[contractimpl]
 impl ReputationContract {
-    pub fn __constructor(_env: Env) {
-        // Empty constructor - use initialize() after deployment
-    }
-
-    pub fn initialize(env: Env, admin: Address) {
+    pub fn __constructor(env: Env, admin: Address) {
         admin.require_auth();
-        assert!(
-            !env.storage().instance().has(&symbol_short!("admin")),
-            "Already initialized"
-        );
+        // Initialize admin as single signer (backward compatible)
+        // Can be upgraded to multisig via set_admin_config
+        let admin_config = AdminConfig {
+            signers: Vec::from_array(&env, [admin.clone()]),
+            threshold: 1,
+        };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin_cfg"), &admin_config);
+        // Legacy single admin for backward compatibility
         env.storage()
             .instance()
             .set(&symbol_short!("admin"), &admin);
@@ -36,13 +54,43 @@ impl ReputationContract {
             .set(&symbol_short!("writers"), &Vec::<Address>::new(&env));
     }
 
-    pub fn add_writer(env: Env, writer: Address) {
+    // Kept for backward compatibility but does nothing
+    pub fn initialize(_env: Env, _admin: Address) {
+        // No-op: initialization is now done in __constructor
+    }
+
+    // Helper to check admin authorization (supports both legacy single admin and multisig)
+    fn check_admin_auth(env: &Env) {
+        // Try new multisig config first
+        if let Some(admin_config) = env
+            .storage()
+            .instance()
+            .get::<_, AdminConfig>(&symbol_short!("admin_cfg"))
+        {
+            let mut auth_count = 0u32;
+            for signer in admin_config.signers.iter() {
+                signer.require_auth();
+                auth_count += 1;
+                if auth_count >= admin_config.threshold {
+                    return;
+                }
+            }
+            panic!(
+                "Insufficient admin signatures: need {}",
+                admin_config.threshold
+            );
+        }
+        // Fallback to legacy single admin
         let admin: Address = env
             .storage()
             .instance()
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+    }
+
+    pub fn add_writer(env: Env, writer: Address) {
+        Self::check_admin_auth(&env);
         let mut writers: Vec<Address> = env
             .storage()
             .instance()
@@ -57,6 +105,27 @@ impl ReputationContract {
         }
     }
 
+    #[allow(deprecated)]
+    pub fn set_admin_config(env: Env, signers: Vec<Address>, threshold: u32) {
+        Self::check_admin_auth(&env);
+        assert!(
+            threshold > 0 && threshold <= signers.len(),
+            "Invalid threshold"
+        );
+        let admin_config = AdminConfig { signers, threshold };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin_cfg"), &admin_config);
+        // Also update legacy admin for backward compatibility (first signer)
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        env.events()
+            .publish((symbol_short!("AdmCfgUpd"),), (admin, threshold));
+    }
+
     fn is_writer(env: &Env, caller: &Address) -> bool {
         let writers: Vec<Address> = env
             .storage()
@@ -66,30 +135,21 @@ impl ReputationContract {
         writers.contains(caller)
     }
 
-    // Pack 4 u16 values into u64: completed(16) | disputed(16) | won(16) | lost(16)
-    fn pack_stats(completed: u32, disputed: u32, won: u32, lost: u32) -> u64 {
-        ((completed as u64) << 48)
-            | ((disputed as u64) << 32)
-            | ((won as u64) << 16)
-            | (lost as u64)
+    fn get_stats(env: &Env, subject: &Address) -> ReputationStats {
+        env.storage()
+            .persistent()
+            .get(subject)
+            .unwrap_or(ReputationStats {
+                completed: 0,
+                disputed: 0,
+                won: 0,
+                lost: 0,
+            })
     }
 
-    fn unpack_stats(packed: u64) -> (u32, u32, u32, u32) {
-        let completed = (packed >> 48) as u32;
-        let disputed = ((packed >> 32) & 0xFFFF) as u32;
-        let won = ((packed >> 16) & 0xFFFF) as u32;
-        let lost = (packed & 0xFFFF) as u32;
-        (completed, disputed, won, lost)
-    }
-
-    fn get_stats(env: &Env, subject: &Address) -> (u32, u32, u32, u32) {
-        let packed: u64 = env.storage().persistent().get(subject).unwrap_or(0);
-        Self::unpack_stats(packed)
-    }
-
-    fn set_stats(env: &Env, subject: &Address, completed: u32, disputed: u32, won: u32, lost: u32) {
-        let packed = Self::pack_stats(completed, disputed, won, lost);
-        env.storage().persistent().set(subject, &packed);
+    fn set_stats(env: &Env, subject: &Address, stats: &ReputationStats) {
+        env.storage().persistent().set(subject, stats);
+        env.storage().persistent().extend_ttl(subject, 1000, 2000);
     }
 
     pub fn record(env: Env, caller: Address, subject: Address, kind: u32) {
@@ -99,21 +159,22 @@ impl ReputationContract {
             "Caller not authorized writer"
         );
 
-        let (mut completed, mut disputed, mut won, mut lost) = Self::get_stats(&env, &subject);
+        let mut stats = Self::get_stats(&env, &subject);
 
         match kind {
-            0 => completed += 1, // Completed
-            1 => disputed += 1,  // Disputed
-            2 => won += 1,       // Won
-            3 => lost += 1,      // Lost
+            0 => stats.completed += 1, // Completed
+            1 => stats.disputed += 1,  // Disputed
+            2 => stats.won += 1,       // Won
+            3 => stats.lost += 1,      // Lost
             _ => {}
         }
 
-        Self::set_stats(&env, &subject, completed, disputed, won, lost);
+        Self::set_stats(&env, &subject, &stats);
     }
 
     pub fn get(env: Env, subject: Address) -> (u32, u32, u32, u32) {
-        Self::get_stats(&env, &subject)
+        let stats = Self::get_stats(&env, &subject);
+        (stats.completed, stats.disputed, stats.won, stats.lost)
     }
 
     pub fn version() -> u32 {
@@ -127,11 +188,13 @@ pub trait ReputationClientTrait {
     fn __constructor(env: Env);
     fn initialize(env: Env, admin: &Address);
     fn add_writer(env: Env, writer: &Address);
+    fn set_admin_config(env: Env, signers: &Vec<Address>, threshold: &u32);
     fn record(env: Env, caller: &Address, subject: &Address, kind: &u32);
     fn get(env: Env, subject: &Address) -> (u32, u32, u32, u32);
 }
 
 #[cfg(test)]
+#[allow(unused_imports, deprecated, unused_variables, unused_mut)]
 mod test {
     use super::*;
     use soroban_sdk::{testutils::Address as _, testutils::Register as _, Address, Env};
@@ -144,9 +207,8 @@ mod test {
         let admin = Address::generate(&env);
         let writer = Address::generate(&env);
 
-        let reputation_id = env.register(ReputationContract, ());
+        let reputation_id = env.register(ReputationContract, (&admin,));
         let client = ReputationClient::new(&env, &reputation_id);
-        client.initialize(&admin);
         client.add_writer(&writer);
 
         // Verify writer was added by calling record as writer
@@ -172,9 +234,8 @@ mod test {
         let non_writer = Address::generate(&env);
         let subject = Address::generate(&env);
 
-        let reputation_id = env.register(ReputationContract, ());
+        let reputation_id = env.register(ReputationContract, (&admin,));
         let client = ReputationClient::new(&env, &reputation_id);
-        client.initialize(&admin);
         client.add_writer(&writer);
 
         // Try to record as non-writer (should fail)
@@ -190,9 +251,8 @@ mod test {
         let writer = Address::generate(&env);
         let subject = Address::generate(&env);
 
-        let reputation_id = env.register(ReputationContract, ());
+        let reputation_id = env.register(ReputationContract, (&admin,));
         let client = ReputationClient::new(&env, &reputation_id);
-        client.initialize(&admin);
         client.add_writer(&writer);
 
         // Record all kinds

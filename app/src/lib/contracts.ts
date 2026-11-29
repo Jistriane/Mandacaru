@@ -1,5 +1,6 @@
-import { signAndSubmitHelper, simulateTransaction, rpc, SorobanRpcApi } from './stellar';
+import { signAndSubmitHelper, simulateTransaction, getRpc, SorobanRpcApi } from './stellar';
 import type { Deal, DealState } from '../types/contracts';
+import { NETWORK_PASSPHRASE } from './network';
 import {
   Contract,
   Address,
@@ -7,7 +8,6 @@ import {
   scValToNative,
   xdr,
   TransactionBuilder,
-  Networks,
   BASE_FEE,
   Account
 } from '@stellar/stellar-sdk';
@@ -117,34 +117,33 @@ function bytesN32ToScVal(hex: string): xdr.ScVal {
 function parseDealFromScVal(scVal: xdr.ScVal): Deal {
   const obj = scValToNative(scVal);
   // Map the contract Deal struct to our TypeScript Deal interface
+  // Note: scValToNative returns plain objects with fields as keys, not methods
   return {
-    id: '0x' + Buffer.from(obj.id()).toString('hex'),
-    buyer: obj.buyer().toString(),
-    seller: obj.seller().toString(),
-    token: obj.token().toString(),
-    amount: obj.amount().toString(),
-    expires_at: obj.expires_at().toString(),
-    state: parseDealState(obj.state()),
-    court: obj.court() ? obj.court().toString() : null,
-    settled: obj.settled(),
-    split_bps: obj.split_bps() ? Number(obj.split_bps()) : null,
+    id: '0x' + Buffer.from(obj.id).toString('hex'),
+    buyer: obj.buyer.toString(),
+    seller: obj.seller.toString(),
+    token: obj.token.toString(),
+    amount: obj.amount.toString(),
+    expires_at: obj.expires_at.toString(),
+    state: parseDealState(obj.state),
+    court: obj.court ? obj.court.toString() : null,
+    settled: obj.settled,
+    split_bps: obj.split_bps !== undefined ? Number(obj.split_bps) : null,
   };
 }
 
-function parseDealState(scVal: xdr.ScVal): DealState {
-  const val = scValToNative(scVal);
-  // The state is an enum, check which variant
-  switch (val) {
-    case 0: return { Created: null };
-    case 1: return { Funded: null };
-    case 2: return { Delivered: null };
-    case 3: return { Disputed: null };
-    case 4: return { Released: null };
-    case 5: return { Resolved: null };
-    case 6: return { Refunded: null };
-    case 7: return { Cancelled: null };
-    default: return { Created: null };
+function parseDealState(obj: Record<string, unknown>): DealState {
+  // The state is an enum represented as an object with a single key
+  // e.g., { Created: null }, { Funded: null }, etc.
+  const keys = Object.keys(obj);
+  if (keys.length === 1) {
+    const stateKey = keys[0] as keyof DealState;
+    // Ensure it's a valid DealState key
+    if (stateKey in { Created: 0, Funded: 1, Delivered: 2, Disputed: 3, Released: 4, Resolved: 5, Refunded: 6, Cancelled: 7 }) {
+      return { [stateKey]: null } as DealState;
+    }
   }
+  return { Created: null };
 }
 
 // Create a contract call transaction
@@ -157,7 +156,7 @@ function createContractCallTx(
   const dummyAccount = new Account('GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF', '0');
   const tx = new TransactionBuilder(dummyAccount, {
     fee: String(BASE_FEE),
-    networkPassphrase: Networks.TESTNET,
+    networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(contract.call(method, ...args))
     .setTimeout(300);
@@ -311,8 +310,12 @@ export async function getDealsForUser(userAddress: string): Promise<Deal[]> {
 
   try {
     // Query events from escrow_core contract for DealCreated events
+    // Use ledger from deploy checkpoint if available, otherwise recent ledgers
+    // For pagination, we use cursor-based approach with limit
+    const DEPLOY_LEDGER = 1000000; // TODO: Store actual deploy ledger from caatinga.artifacts.json
+    const rpc = getRpc();
     const events = await rpc.getEvents({
-      startLedger: 0, // In production, use a checkpoint or recent ledger
+      startLedger: DEPLOY_LEDGER,
       filters: [
         {
           type: 'contract',
@@ -320,7 +323,8 @@ export async function getDealsForUser(userAddress: string): Promise<Deal[]> {
           topics: [[xdr.ScVal.scvSymbol('DealCreated').toXDR('base64')]],
         },
       ],
-      limit: 100,
+      limit: 200,
+      cursor: undefined, // For pagination: use cursor from previous response
     });
 
     const dealIds: string[] = [];
@@ -500,8 +504,11 @@ export async function getCaseIdByDealId(dealId: string): Promise<number | null> 
 
   try {
     // Query events from arbiter_court contract for CaseOpened events
+    // Use ledger from deploy checkpoint if available
+    const DEPLOY_LEDGER = 1000000; // TODO: Store actual deploy ledger from caatinga.artifacts.json
+    const rpc = getRpc();
     const events = await rpc.getEvents({
-      startLedger: 0,
+      startLedger: DEPLOY_LEDGER,
       filters: [
         {
           type: 'contract',
@@ -509,7 +516,7 @@ export async function getCaseIdByDealId(dealId: string): Promise<number | null> 
           topics: [[xdr.ScVal.scvSymbol('CaseOpened').toXDR('base64')]],
         },
       ],
-      limit: 100,
+      limit: 200,
     });
 
     for (const event of events.events) {
