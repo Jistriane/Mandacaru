@@ -1,7 +1,8 @@
 #![no_std]
 #![allow(unused_imports)]
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Vec,
+    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol,
+    Vec,
 };
 
 #[contracttype]
@@ -144,6 +145,10 @@ impl EscrowCoreContract {
 
         // Use BytesN<32> directly as instance storage key
         env.storage().instance().set(&deal_id, &deal);
+        env.events().publish(
+            (Symbol::new(&env, "DealCreated"),),
+            (buyer, seller, deal_id.clone()),
+        );
         deal_id
     }
 
@@ -312,11 +317,6 @@ impl EscrowCoreContract {
             .instance()
             .get(&symbol_short!("receipt"))
             .unwrap();
-        let reputation: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("reputatn"))
-            .unwrap();
 
         let fee = (deal.amount * fee_bps as i128) / 10000;
         let buyer_refund = deal.amount - fee;
@@ -341,17 +341,6 @@ impl EscrowCoreContract {
         receipt_client::ReceiptClient::new(env, &receipt).burn(&deal.seller, &deal.amount);
         // Mint receipt to buyer (refund)
         receipt_client::ReceiptClient::new(env, &receipt).mint(&deal.buyer, &deal.amount);
-        // Record reputation for refund
-        reputation_client::ReputationClient::new(env, &reputation).record(
-            &env.current_contract_address(),
-            &deal.buyer,
-            &0u32, // Completed
-        );
-        reputation_client::ReputationClient::new(env, &reputation).record(
-            &env.current_contract_address(),
-            &deal.seller,
-            &0u32, // Completed
-        );
     }
 
     pub fn bind_court(env: Env, court: Address) {

@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="app/public/logo-mandacaru.png" alt="Mandacaru" width="480" />
+</p>
+
 # Mandacaru — Composable Escrow with Arbitration
 
 > **Status:** ✅ **100% Complete** | Deployed on Futurenet ✅ | Contracts: **not audited** | Do not use with real funds  
 > **Last Updated:** 2026-11-28  
-> **Test Coverage:** 55 contract tests (29 unit + 16 integration + 10 property) | Frontend: 38 Vitest + 11 Playwright E2E  
+> **Test Coverage:** 38 contract tests (17 escrow_core unit + 5 arbiter_court unit + 16 integration + 10 property) | Frontend: 38 Vitest + 15 Playwright E2E (declarados, não executados nesta revisão)  
 > **Frontend:** React 19 + TypeScript + Vite, Playwright E2E, Vitest unit tests  
 > **Data Layer:** Soroban RPC event filtering + in-memory cache (TTL 30s)
 
@@ -16,22 +20,22 @@ A composable escrow system on Soroban (Stellar) with arbitration, receipt tokens
 
 ```mermaid
 graph TD
-    subgraph "Frontend (React 19 + TS)"
-        UI[Deal UI]
-        Wallet[WalletConnect]
-        RPC[Soroban RPC Client]
+    subgraph FE["Frontend (React 19 + TS)"]
+        UI["Deal UI"]
+        Wallet["WalletConnect / Stellar Wallets Kit"]
+        RPC["Soroban RPC client<br/>simulate + getEvents"]
     end
 
-    subgraph "Soroban Contracts (Futurenet)"
+    subgraph SC["Soroban contracts (Futurenet)"]
         direction TB
-        ESCROW[escrow_core<br/>Deal State Machine]
-        RECEIPT[receipt_token<br/>SEP-41 Non-transferable]
-        COURT[arbiter_court<br/>Arbitration & Evidence]
-        REP[reputation<br/>Stats per Address]
+        ESCROW["escrow_core<br/>Deal state machine + custody"]
+        RECEIPT["receipt_token<br/>SEP-41 non-transferable"]
+        COURT["arbiter_court<br/>Arbitration + evidence window"]
+        REP["reputation<br/>Stats per address"]
     end
 
-    subgraph "Orchestration"
-        CTG[Caatinga (ctg)<br/>Deploy + Wire + Status]
+    subgraph ORCH["Orchestration"]
+        CTG["Caatinga (ctg)<br/>deploy + wire + status + smoke"]
     end
 
     UI --> Wallet
@@ -41,11 +45,11 @@ graph TD
     RPC --> COURT
     RPC --> REP
 
-    ESCROW -->|mint/burn| RECEIPT
-    ESCROW -->|record stats| REP
-    ESCROW -->|open_case| COURT
-    COURT -->|resolve| ESCROW
-    COURT -->|record stats| REP
+    ESCROW -->|"mint on fund, burn on release"| RECEIPT
+    ESCROW -->|"open_case on dispute"| COURT
+    ESCROW -->|"record completed / won / lost"| REP
+    COURT -->|"resolve(deal_id, split_bps) via rule"| ESCROW
+    COURT -->|"record disputed (buyer, seller, arbiter)"| REP
 
     CTG -.->|deploy| ESCROW
     CTG -.->|deploy| RECEIPT
@@ -73,6 +77,17 @@ graph TD
 | **arbiter_court** | Arbitration & dispute resolution | Arbiter allowlist, evidence window, deterministic assignment, rulings |
 | **reputation** | On-chain stats per address | Completed, disputed, won, lost counters; writers: escrow + court |
 
+### Contract Events
+
+| Event | Emitted by | Data | Consumed by |
+|-------|-----------|------|-------------|
+| `DealCreated` | `escrow_core::create_deal` | `(buyer, seller, deal_id)` | `getDealsForUser` (frontend) |
+| `CaseOpened` | `arbiter_court::open_case` | `(case_id, deal_id)` | `getCaseIdByDealId` (frontend) |
+
+Estado de deal e caso é lido via `get_deal` e `get_case`; não há eventos de transição de estado.
+
+Reembolso (`expire` em `Funded`, via `settle_refund`) não registra reputação. Apenas `settle` (`Completed`) e `settle_with_split` (`Won`/`Lost`) registram.
+
 ---
 
 ## 🔗 Cross-Contract Wiring (Caatinga)
@@ -91,19 +106,17 @@ sequenceDiagram
     CTG->>CRT: deploy
     CTG->>ESC: deploy
 
-    Note over CTG,ESC: Wire Phase (idempotent, one-shot)
-    CTG->>RCT: set_minter(escrow_core)
-    CTG->>REP: add_writer([escrow_core, arbiter_court])
-    CTG->>CRT: bind_escrow(escrow_core)
-    CTG->>ESC: bind_court(arbiter_court)
-    CTG->>REP: lock_wiring()
-    CTG->>RCT: lock_wiring()
-    CTG->>CRT: lock_wiring()
-    CTG->>ESC: lock_wiring()
+    Note over CTG,ESC: Wire Phase (order from caatinga.config.ts)
+    CTG->>RCT: 1. set_minter(escrow_core)
+    CTG->>REP: 2. add_writer(escrow_core)
+    CTG->>REP: 3. add_writer(arbiter_court)
+    CTG->>CRT: 4. bind_escrow(escrow_core)
+    CTG->>ESC: 5. bind_court(arbiter_court)
+    Note over ESC,CRT: bind_court also calls court.bind_escrow internally
 
     Note over CTG,ESC: Verify
-    CTG->>CTG: status (all wired + locked)
-    CTG->>ESC: smoke test (create→fund→deliver→release)
+    CTG->>CTG: status (checks binding freshness only, not lock_wiring)
+    CTG->>ESC: smoke test (version() on all 4 contracts)
 ```
 
 ---
@@ -112,52 +125,46 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Created: create_deal()
-    
-    Created --> Funded: fund() [buyer]
-    Created --> Cancelled: cancel() [buyer]
-    Created --> Refunded: expire() [anyone, after expires_at]
-    
-    Funded --> Delivered: mark_delivered() [seller]
-    Funded --> Disputed: dispute() [buyer/seller]
-    Funded --> Refunded: expire() [anyone, after expires_at]
-    
-    Delivered --> Released: release() [buyer]
-    Delivered --> Disputed: dispute() [buyer/seller]
-    Delivered --> Refunded: expire() [anyone, after expires_at] → seller gets funds
-    
-    Disputed --> Resolved: resolve() [court ruling]
-    
-    Released --> [*]: Terminal
-    Resolved --> [*]: Terminal
-    Refunded --> [*]: Terminal
-    Cancelled --> [*]: Terminal
+    [*] --> Created : create_deal (buyer)
+
+    Created --> Funded : fund (buyer)
+    Created --> Cancelled : cancel (buyer)
+    Created --> Cancelled : expire (after expires_at, sem transferencia)
+
+    Funded --> Delivered : mark_delivered (seller)
+    Funded --> Disputed : dispute (buyer)
+    Funded --> Refunded : expire (after expires_at)
+
+    Delivered --> Released : release (buyer)
+    Delivered --> Disputed : dispute (buyer)
+    Delivered --> Released : expire (after expires_at, libera ao seller)
+
+    Disputed --> Resolved : rule (arbiter_court) then resolve (escrow_core)
+
+    Released --> [*]
+    Resolved --> [*]
+    Refunded --> [*]
+    Cancelled --> [*]
 
     note right of Created
-        Buyer creates deal with:
-        - seller, amount, token
-        - expiration (1-365 days)
-        - optional arbiter court
+        expires_at deve ser futuro
+        Court opcional, definido no create
     end note
 
     note right of Funded
-        Receipt minted to seller
-        Funds held in escrow
-    end note
-
-    note right of Delivered
-        Seller marks delivery
-        Awaits buyer release
+        Recibo (receipt_token) mintado ao seller
+        Valor custodiado no escrow
     end note
 
     note right of Disputed
-        Evidence window opens
-        Arbiter assigned deterministically
+        Abre caso no arbiter_court
+        Janela de evidencias configurada no initialize do court
+        Disputa nao expira
     end note
 
     note right of Resolved
-        Funds split per ruling
-        Reputation updated
+        split_bps define a divisao
+        Reputacao Won/Lost registrada
     end note
 ```
 
@@ -176,46 +183,43 @@ sequenceDiagram
     participant REP as reputation
 
     Buyer->>Frontend: Connect Wallet
-    Buyer->>Frontend: Fill Create Deal Form
+    Buyer->>Frontend: Fill Create Deal form
     Frontend->>RPC: simulate create_deal()
-    RPC-->>Frontend: Success + deal_id
-    Frontend->>Buyer: Sign Transaction
+    Frontend->>Buyer: Sign transaction
     Buyer->>RPC: submit create_deal()
-    RPC->>ESC: create_deal()
-    ESC-->>RPC: DealCreated event + deal_id
-    RPC-->>Frontend: Deal ID
+    RPC->>ESC: create_deal(buyer, seller, token, amount, expires_at)
+    ESC-->>RPC: event DealCreated(buyer, seller, deal_id)
+    RPC-->>Frontend: deal_id
 
     Frontend->>Seller: Notify (off-chain)
-    
-    Seller->>Frontend: Connect Wallet
-    Seller->>Frontend: Click "Fund Deal"
+
+    Buyer->>Frontend: Click "Fund Deal"
     Frontend->>RPC: simulate fund()
-    RPC-->>Frontend: Success
-    Frontend->>Seller: Sign Transaction
-    Seller->>RPC: submit fund()
-    RPC->>ESC: fund()
-    ESC->>RCT: mint(receipt to seller)
-    ESC->>REP: record_completed(buyer, seller)
-    ESC-->>RPC: Funded event
-    RPC-->>Frontend: Updated Deal (state: Funded)
+    Frontend->>Buyer: Sign transaction
+    Buyer->>RPC: submit fund(deal_id)
+    RPC->>ESC: fund(deal_id), buyer.require_auth()
+    ESC->>ESC: token.transfer(buyer, escrow, amount)
+    ESC->>RCT: mint(seller, amount) receipt
+    RPC-->>Frontend: state = Funded (read via get_deal)
 
     Seller->>Frontend: Click "Mark Delivered"
     Frontend->>RPC: simulate mark_delivered()
-    Frontend->>Seller: Sign Transaction
-    Seller->>RPC: submit mark_delivered()
-    RPC->>ESC: mark_delivered()
-    ESC-->>RPC: Delivered event
-    RPC-->>Frontend: Updated Deal (state: Delivered)
+    Frontend->>Seller: Sign transaction
+    Seller->>RPC: submit mark_delivered(deal_id)
+    RPC->>ESC: mark_delivered(deal_id)
+    RPC-->>Frontend: state = Delivered (read via get_deal)
 
     Buyer->>Frontend: Click "Release Funds"
     Frontend->>RPC: simulate release()
-    Frontend->>Buyer: Sign Transaction
-    Buyer->>RPC: submit release()
-    RPC->>ESC: release()
-    ESC->>RCT: (no action)
-    ESC->>REP: record_completed(buyer, seller)
-    ESC-->>RPC: Released event
-    RPC-->>Frontend: Updated Deal (state: Released ✅)
+    Frontend->>Buyer: Sign transaction
+    Buyer->>RPC: submit release(deal_id)
+    RPC->>ESC: release(deal_id)
+    ESC->>ESC: token.transfer(escrow, seller, amount - fee)
+    ESC->>ESC: token.transfer(escrow, treasury, fee) if fee > 0
+    ESC->>RCT: burn(seller, amount) receipt
+    ESC->>REP: record(escrow, buyer, kind 0 Completed)
+    ESC->>REP: record(escrow, seller, kind 0 Completed)
+    RPC-->>Frontend: state = Released
 ```
 
 ---
@@ -235,43 +239,36 @@ sequenceDiagram
 
     Note over Buyer,Arbiter: Deal in Funded or Delivered state
 
-    alt Buyer opens dispute
-        Buyer->>Frontend: Click "Open Dispute"
-        Frontend->>RPC: simulate dispute()
-        Buyer->>RPC: submit dispute()
-        RPC->>ESC: dispute()
-        ESC->>CRT: open_case(deal_id)
-        CRT->>CRT: Assign arbiter (deterministic)
-        ESC->>REP: record_disputed(buyer, seller)
-        ESC-->>RPC: Disputed event
-    else Seller opens dispute
-        Seller->>Frontend: Click "Open Dispute"
-        Frontend->>RPC: simulate dispute()
-        Seller->>RPC: submit dispute()
-        RPC->>ESC: dispute()
-        ESC->>CRT: open_case(deal_id)
-        CRT->>CRT: Assign arbiter (deterministic)
-        ESC->>REP: record_disputed(buyer, seller)
-        ESC-->>RPC: Disputed event
-    end
+    Buyer->>Frontend: Click "Open Dispute"
+    Frontend->>RPC: simulate dispute()
+    Buyer->>RPC: submit dispute() (buyer.require_auth)
+    RPC->>ESC: dispute()
+    ESC->>CRT: open_case(deal_id, buyer, seller, amount) (escrow.require_auth)
+    CRT->>CRT: Pick arbiter by index, evidence_window_end = now + evidence_window_secs
+    CRT->>REP: record(court, buyer, 1) and record(court, seller, 1)
+    CRT-->>RPC: CaseOpened(case_id, deal_id)
+    ESC->>ESC: state = Disputed
 
-    Note over Seller: Evidence Window (configurable, default 7 days)
-    Seller->>Frontend: Submit Evidence (IPFS CID hash)
+    Note over CRT: Evidence window set by initialize (evidence_window_secs)
+    Seller->>Frontend: Submit evidence hash
     Frontend->>RPC: simulate submit_evidence()
-    Seller->>RPC: submit submit_evidence()
+    Seller->>RPC: submit submit_evidence(case_id, hash)
     RPC->>CRT: submit_evidence(case_id, hash)
-    CRT-->>RPC: EvidenceSubmitted event
+    CRT->>CRT: Assert case Open and now <= evidence_window_end
+    Note over CRT: No require_auth, hash is not stored on-chain
 
-    Note over Arbiter: After evidence window closes
+    Note over Arbiter: After evidence window closes (now > evidence_window_end)
     Arbiter->>Frontend: Click "Rule"
-    Frontend->>RPC: simulate rule(split_bps)
-    Arbiter->>RPC: submit rule(split_bps)
+    Frontend->>RPC: simulate rule(case_id, split_bps)
+    Arbiter->>RPC: submit rule(case_id, split_bps) (arbiter.require_auth)
     RPC->>CRT: rule(case_id, split_bps)
+    CRT->>CRT: status = Ruled, split_bps stored
+    CRT->>REP: record(court, arbiter, 1)
     CRT->>ESC: resolve(deal_id, split_bps)
-    ESC->>RCT: Adjust receipt balance per split
-    ESC->>REP: record_won/lost(buyer, seller)
-    ESC-->>RPC: Resolved event + funds transferred
-    RPC-->>Frontend: Updated Deal (state: Resolved ✅)
+    ESC->>ESC: settle_with_split: burn seller receipt, mint split receipts
+    ESC->>REP: record Won / Lost (buyer, seller)
+    ESC->>ESC: state = Resolved
+    RPC-->>Frontend: Deal state Resolved (read via get_deal)
 ```
 
 ---
@@ -280,24 +277,23 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A[Deal Created] --> B{State?}
-    B -->|Created| C[expire() callable by anyone]
-    B -->|Funded| C
-    B -->|Delivered| D[expire() → seller gets funds]
-    B -->|Disputed| E[expire() blocked - await resolution]
-    B -->|Released/Resolved/Refunded/Cancelled| F[Terminal - no expire]
+    A["expire(deal_id), callable by anyone"] --> B{"now >= expires_at and not settled?"}
+    B -->|No| X["Revert: Not expired / Already settled"]
+    B -->|Yes| C{"State?"}
+    C -->|Created| D["State = Cancelled, no token transfer"]
+    C -->|Funded| E["State = Refunded, settle_refund"]
+    C -->|Delivered| F["State = Released, settle to seller"]
+    C -->|Disputed| G["No-op, waits for rule and resolve"]
 
-    C --> G[after expires_at]
-    G --> H[buyer refunded full amount]
-    H --> I[receipt burned]
-    I --> J[reputation: no change]
-    J --> K[State: Refunded ✅]
+    E --> E1["Buyer receives amount minus fee"]
+    E1 --> E2["Fee sent to treasury if > 0"]
+    E2 --> E3["Receipt: burn seller, mint buyer"]
+    E3 --> E4["No reputation record"]
 
-    D --> L[after expires_at]
-    L --> M[seller receives funds]
-    M --> N[receipt kept]
-    N --> O[reputation: completed]
-    O --> P[State: Refunded ✅]
+    F --> F1["Seller receives amount minus fee"]
+    F1 --> F2["Fee sent to treasury if > 0"]
+    F2 --> F3["Receipt: burn seller"]
+    F3 --> F4["record Completed for buyer and seller"]
 ```
 
 ---
@@ -306,36 +302,33 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    subgraph "Frontend"
-        A[getDealsForUser(userAddress)]
-        B[getCaseIdByDealId(dealId)]
+    subgraph FE["Frontend (contracts.ts)"]
+        A["getDealsForUser(userAddress)"]
+        B["getCaseIdByDealId(dealId)"]
+        K["dealsCache por usuario, TTL 30s"]
     end
 
-    subgraph "Soroban RPC"
-        C[getEvents<br/>contractIds=[escrow_core]<br/>topics=[['DealCreated']]]
-        D[getEvents<br/>contractIds=[arbiter_court]<br/>topics=[['CaseOpened']]]
-        E[simulate get_deal(deal_id)]
+    subgraph RPC["Soroban RPC"]
+        C["getEvents: escrow_core, topic DealCreated, limit 100"]
+        D["getEvents: arbiter_court, topic CaseOpened, limit 100"]
+        E["simulate get_deal(deal_id)"]
     end
 
-    subgraph "Contracts"
-        ESC[escrow_core]
-        CRT[arbiter_court]
-    end
+    ESC["escrow_core"]
+    CRT["arbiter_court"]
 
-    A --> C
-    C -->|Filter by buyer/seller| F[dealIds[]]
+    ESC -.->|"emite DealCreated(buyer, seller, deal_id)"| C
+    CRT -.->|"emite CaseOpened(case_id, deal_id)"| D
+
+    A --> K
+    K -->|"miss"| C
+    C -->|"filtra buyer ou seller igual a userAddress"| F["dealIds"]
     F --> E
-    E -->|parse Deal struct| G[Deal[]]
-    G --> H[Cache TTL 30s]
-    H --> A
+    E -->|"parse Deal"| G["Deal[]"]
+    G -->|"setCachedDeals"| K
 
     B --> D
-    D -->|Filter by deal_id| I[caseId]
-    I --> J[Cache TTL 30s]
-    J --> B
-
-    ESC -.->|Emits DealCreated| C
-    CRT -.->|Emits CaseOpened| D
+    D -->|"filtra por deal_id, sem cache"| I["caseId ou null"]
 ```
 
 ### Cache Invalidation Strategy
@@ -343,19 +336,20 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     participant User
-    participant Frontend
-    participant Cache
-    participant RPC
+    participant App as App.tsx
+    participant Cache as dealsCache (Map)
+    participant RPC as Soroban RPC
 
-    User->>Frontend: Create/Fund/Deliver/Release/Dispute/Expire
-    Frontend->>RPC: Submit Transaction
-    RPC-->>Frontend: Success
-    Frontend->>Cache: invalidateDealsCache(userAddress)
-    Cache->>Cache: Delete entry
-    Frontend->>Frontend: fetchDeals() → getDealsForUser()
-    Frontend->>RPC: Fresh RPC call
-    RPC-->>Frontend: Updated data
-    Frontend->>Cache: Store fresh data (TTL 30s)
+    User->>App: Criar, financiar, entregar, liberar ou disputar
+    App->>RPC: signAndSubmitHelper (transacao)
+    RPC-->>App: Transacao confirmada
+    App->>Cache: invalidateDealsCache(address)
+    App->>Cache: getDealsForUser(address)
+    Cache-->>App: miss, sem entrada
+    App->>RPC: getEvents(DealCreated) e simulate get_deal
+    RPC-->>App: Deal[]
+    App->>Cache: setCachedDeals(address, deals), TTL 30s
+    Note over App,Cache: getCaseIdByDealId nao usa cache
 ```
 
 ---
@@ -379,7 +373,7 @@ ctg doctor --network futurenet --source deployer
 # 2. Build all contracts
 cd contracts && cargo build --release --target wasm32v1-none
 
-# 3. Deploy (topological order: reputation → receipt_token → arbiter_court → escrow_core)
+# 3. Deploy (contratos definidos em caatinga.config.ts)
 ctg deploy --network futurenet --source deployer
 
 # 4. Wire cross-contract calls (one-shot, idempotent)
@@ -393,10 +387,12 @@ ctg smoke --network futurenet --source deployer
 ### Wiring Steps (Executed by `ctg wire`)
 
 1. `receipt_token.set_minter(escrow_core)` — only escrow mints/burns receipts
-2. `reputation.add_writer([escrow_core, arbiter_court])` — only these contracts write reputation
-3. `arbiter_court.bind_escrow(escrow_core)` — court accepts `open_case` only from escrow
-4. `escrow_core.bind_court(arbiter_court)` — escrow accepts `resolve` only from court
-5. `lock_wiring()` on all contracts — prevents re-wiring
+2. `reputation.add_writer(escrow_core)` — escrow writes reputation
+3. `reputation.add_writer(arbiter_court)` — court writes reputation
+4. `arbiter_court.bind_escrow(escrow_core)` — court accepts `rule` → `resolve` from escrow
+5. `escrow_core.bind_court(arbiter_court)` — escrow accepts `resolve` only from court (also calls `court.bind_escrow` internally)
+
+Note: `lock_wiring()` exists only in `escrow_core` and `arbiter_court`, and is not called by `caatinga.config.ts`.
 
 ---
 
@@ -405,7 +401,7 @@ ctg smoke --network futurenet --source deployer
 ### Run Tests
 
 ```bash
-# All contract tests (55: 29 unit + 16 integration + 10 property)
+# All contract tests (38: 17 escrow_core unit + 5 arbiter_court unit + 16 integration + 10 property)
 cargo test --workspace --lib --target x86_64-unknown-linux-gnu
 cargo test -p mandacaru-integration-tests --test integration --target x86_64-unknown-linux-gnu
 cargo test -p mandacaru-integration-tests --test property_tests --target x86_64-unknown-linux-gnu
@@ -519,7 +515,7 @@ mandacaru/
 | Malicious arbiter | Admin-managed allowlist; documented limitation v1 |
 | Admin compromise | Multisig admin; `pause()` emergency stop |
 | Hostile token | Token allowlist (only tested SACs) |
-| Wiring tampering | `__constructor` + one-shot + `lock_wiring()` |
+| Wiring tampering | `__constructor` + setters restritos ao admin; `lock_wiring()` existe em `escrow_core`/`arbiter_court` mas não é chamado por `ctg wire` |
 | TTL expiration | `extend_ttl` on all accesses; `expire()` callable by anyone |
 
 ### Known Limitations (v1)

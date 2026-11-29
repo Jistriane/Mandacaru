@@ -59,5 +59,5 @@
 
 - [ ] `ctg generate` bindings TypeScript para frontend type-safe
 - [ ] Upgrade path testado para escrow_core (requer re-deploy por incompatibilidade de memória)
-- [ ] Indexer para `getDealsForUser` (atualmente stubbed retorna array vazio)
+- [ ] `getDealsForUser` consulta eventos `DealCreated` via RPC, mas só retorna dados após redeploy com os eventos (deploy atual na Futurenet não emite)
 - [ ] Dispute flow completo: `submit_evidence` + `rule` testados em produção

@@ -1,6 +1,7 @@
 #![no_std]
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Vec,
+    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
+    Symbol, Vec,
 };
 
 #[contracttype]
@@ -186,7 +187,10 @@ impl ArbiterCourtContract {
 
         // Use u64 directly as instance storage key
         env.storage().instance().set(&case_id, &case);
-
+        env.events().publish(
+            (Symbol::new(&env, "CaseOpened"),),
+            (case_id, case.deal_id.clone()),
+        );
         // Record reputation for dispute
         let reputation: Address = env.storage().instance().get(&symbol_short!("rep")).unwrap();
         let client = reputation_client::ReputationClient::new(&env, &reputation);
@@ -231,6 +235,9 @@ impl ArbiterCourtContract {
             &case.arbiter,
             &1u32, // Disputed
         );
+
+        let escrow: Address = env.storage().instance().get(&symbol_short!("escrow")).unwrap();
+        escrow_client::EscrowCoreClient::new(&env, &escrow).resolve(&case.deal_id, &split_bps);
     }
 
     pub fn get_case(env: Env, case_id: u64) -> Case {
@@ -250,6 +257,17 @@ mod reputation_client {
     #[contractclient(name = "ReputationClient")]
     pub trait Reputation {
         fn record(env: Env, caller: Address, subject: Address, kind: u32);
+    }
+}
+
+// Escrow client for cross-contract calls
+mod escrow_client {
+    use soroban_sdk::{contractclient, BytesN, Env};
+
+    #[allow(dead_code)]
+    #[contractclient(name = "EscrowCoreClient")]
+    pub trait EscrowCore {
+        fn resolve(env: Env, deal_id: BytesN<32>, split_bps: u32);
     }
 }
 
@@ -355,6 +373,19 @@ mod test {
         }
     }
 
+    // Mock escrow: aceita resolve para validar o fluxo de rule sem estado de escrow real
+    mod mock_escrow {
+        use soroban_sdk::{contract, contractimpl, BytesN, Env};
+
+        #[contract]
+        pub struct MockEscrowContract;
+
+        #[contractimpl]
+        impl MockEscrowContract {
+            pub fn resolve(_env: Env, _deal_id: BytesN<32>, _split_bps: u32) {}
+        }
+    }
+
     #[contractclient(name = "TestMockReputationClient")]
     pub trait MockReputationClientTrait {
         fn __constructor(env: Env, admin: &Address);
@@ -455,7 +486,7 @@ mod test {
         env.ledger().set_timestamp(1000);
 
         let admin = Address::generate(&env);
-        let escrow = Address::generate(&env);
+        let escrow = mock_escrow::MockEscrowContract.register(&env, None, ());
         let arbiter = Address::generate(&env);
 
         let reputation_id = mock_reputation::MockReputationContract.register(&env, None, (&admin,));

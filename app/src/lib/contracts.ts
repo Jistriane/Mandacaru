@@ -317,7 +317,7 @@ export async function getDealsForUser(userAddress: string): Promise<Deal[]> {
         {
           type: 'contract',
           contractIds: [CONTRACT_IDS.escrow_core],
-          topics: [['DealCreated']],
+          topics: [[xdr.ScVal.scvSymbol('DealCreated').toXDR('base64')]],
         },
       ],
       limit: 100,
@@ -326,10 +326,9 @@ export async function getDealsForUser(userAddress: string): Promise<Deal[]> {
     const dealIds: string[] = [];
 
     for (const event of events.events) {
-      // event.topic is ScVal[], event.value is ScVal
-      // Check if the first topic element is the string "DealCreated"
+      // event.topic is ScVal[]; the emitted topic is Symbol("DealCreated")
       const topic0 = event.topic?.[0];
-      const isDealCreated = topic0?.str?.() === 'DealCreated';
+      const isDealCreated = String(topic0?.sym?.() ?? '') === 'DealCreated';
 
       if (event.type === 'contract' && isDealCreated) {
         // Event data structure: [buyer, seller, deal_id] as ScVal vec
@@ -507,16 +506,16 @@ export async function getCaseIdByDealId(dealId: string): Promise<number | null> 
         {
           type: 'contract',
           contractIds: [CONTRACT_IDS.arbiter_court],
-          topics: [['CaseOpened']],
+          topics: [[xdr.ScVal.scvSymbol('CaseOpened').toXDR('base64')]],
         },
       ],
       limit: 100,
     });
 
     for (const event of events.events) {
-      // event.topic is ScVal[], event.value is ScVal
+      // event.topic is ScVal[]; the emitted topic is Symbol("CaseOpened")
       const topic0 = event.topic?.[0];
-      const isCaseOpened = topic0?.str?.() === 'CaseOpened';
+      const isCaseOpened = String(topic0?.sym?.() ?? '') === 'CaseOpened';
 
       if (event.type === 'contract' && isCaseOpened) {
         // Event data structure: [case_id, deal_id, ...] as ScVal vec
