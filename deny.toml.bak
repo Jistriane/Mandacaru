@@ -1,0 +1,28 @@
+# Cargo deny configuration for Mandacaru
+
+[advisories]
+allow = [
+    "RUSTSEC-2026-0387",
+    "RUSTSEC-2024-0344",
+    "RUSTSEC-2026-0009",
+]
+allow-warnings = true
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-DFS-2016",
+    "Apache-2.0 WITH LLVM-exception",
+    "Zlib",
+    "Unlicense",
+    "CC0-1.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"

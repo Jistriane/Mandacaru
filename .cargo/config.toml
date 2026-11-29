@@ -1,0 +1,6 @@
+[build]
+target = "wasm32v1-none"
+
+[target.wasm32v1-none]
+linker = "rust-lld"
+rustflags = ["-C", "link-arg=--import-memory", "-C", "link-arg=--max-memory=33554432"]

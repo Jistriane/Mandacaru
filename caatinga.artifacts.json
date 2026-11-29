@@ -1,0 +1,64 @@
+{
+  "project": "mandacaru",
+  "version": 1,
+  "networks": {
+    "futurenet": {
+      "contracts": {
+        "reputation": {
+          "contractId": "CA7KRYHBCB3X7V5C6CFCECXUODOHIHH4H6FEGZXEBW3NKWE2PXMPFVJO",
+          "wasmHash": "1956c4ec4b8bc90e3481ef4aad6642a3396fb0bee6c976740f7f2ca88074bd98",
+          "deployedAt": "2026-11-27T11:03:15.109Z",
+          "sourcePath": "./contracts/reputation",
+          "wasmPath": "./target/wasm32v1-none/release/reputation.wasm",
+          "dependencies": [],
+          "resolvedDeployArgs": {}
+        },
+        "receipt_token": {
+          "contractId": "CABILCKBDSRFOMWF7OHJQ5RKQJRFVTSKPPR3HRIMX4PWETMEBVJFC47L",
+          "wasmHash": "f30f5876502fdd17649a69dc5317998a79cdeaa4dddf4ad1d6e21bff36625ebc",
+          "deployedAt": "2026-11-27T11:03:26.363Z",
+          "sourcePath": "./contracts/receipt_token",
+          "wasmPath": "./target/wasm32v1-none/release/receipt_token.wasm",
+          "dependencies": [],
+          "resolvedDeployArgs": {}
+        },
+        "arbiter_court": {
+          "contractId": "CAWHYE7UI3YUZNX7ZL2WOV52X2L2EZCW4AA47ZO4I55KWGBTFANHE7XH",
+          "wasmHash": "d19d9723fd1d4b30c829f743d72b8c89176ef88ff5e50eabec3db52bb5caa0f5",
+          "deployedAt": "2026-11-27T11:03:35.400Z",
+          "sourcePath": "./contracts/arbiter_court",
+          "wasmPath": "./target/wasm32v1-none/release/arbiter_court.wasm",
+          "dependencies": [
+            "reputation"
+          ],
+          "resolvedDeployArgs": {}
+        },
+        "escrow_core": {
+          "contractId": "CAKODHNHZDB2JZD2ILSN7U3ZQ2FCRNTHCU3SGNDZU6VTYTT6IFDCZKBD",
+          "wasmHash": "dae790cff81bd9a5cfe2033c16e25ee126b74add33aeae1fca7ddaf3af1635d6",
+          "deployedAt": "2026-11-27T11:03:44.893Z",
+          "sourcePath": "./contracts/escrow_core",
+          "wasmPath": "./target/wasm32v1-none/release/escrow_core.wasm",
+          "dependencies": [
+            "receipt_token",
+            "reputation",
+            "arbiter_court"
+          ],
+          "resolvedDeployArgs": {}
+        }
+      },
+      "dependencyGraph": {
+        "reputation": [],
+        "receipt_token": [],
+        "arbiter_court": [
+          "reputation"
+        ],
+        "escrow_core": [
+          "receipt_token",
+          "reputation",
+          "arbiter_court"
+        ]
+      }
+    }
+  }
+}

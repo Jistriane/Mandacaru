@@ -1,0 +1,1282 @@
+#![no_std]
+#![allow(unused_imports)]
+use soroban_sdk::{
+    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Vec,
+};
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DealState {
+    Created,
+    Funded,
+    Delivered,
+    Disputed,
+    Released,
+    Resolved,
+    Refunded,
+    Cancelled,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Deal {
+    pub id: BytesN<32>,
+    pub buyer: Address,
+    pub seller: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub expires_at: u64,
+    pub state: DealState,
+    pub court: Option<Address>,
+    pub settled: bool,
+    pub split_bps: Option<u32>,
+}
+
+#[contract]
+pub struct EscrowCoreContract;
+
+#[contractimpl]
+impl EscrowCoreContract {
+    pub fn __constructor(_env: Env) {
+        // Empty constructor - use initialize() after deployment
+    }
+
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        treasury: Address,
+        fee_bps: u32,
+        receipt_token: Address,
+        reputation: Address,
+    ) {
+        admin.require_auth();
+        assert!(
+            !env.storage().instance().has(&symbol_short!("admin")),
+            "Already initialized"
+        );
+        assert!(fee_bps <= 10000, "Fee exceeds 10000 bps");
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin"), &admin);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("treasury"), &treasury);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("feebps"), &fee_bps);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("receipt"), &receipt_token);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("reputatn"), &reputation);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("dcounter"), &0_u64);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("atokens"), &Vec::<Address>::new(&env));
+        env.storage()
+            .instance()
+            .set(&symbol_short!("paused"), &false);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("wlocked"), &false);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("version"), &1_u32);
+    }
+
+    pub fn create_deal(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        token: Address,
+        amount: i128,
+        expires_at: u64,
+    ) -> BytesN<32> {
+        let paused: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("paused"))
+            .unwrap();
+        assert!(!paused, "Contract paused");
+        assert!(amount > 0, "Amount must be positive");
+        assert!(expires_at > env.ledger().timestamp(), "Expiration in past");
+
+        let allowed: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("atokens"))
+            .unwrap();
+        assert!(allowed.contains(&token), "Token not allowed");
+
+        let counter: u64 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("dcounter"))
+            .unwrap();
+        let next_counter = counter + 1;
+        env.storage()
+            .instance()
+            .set(&symbol_short!("dcounter"), &next_counter);
+
+        let mut deal_id_bytes = [0u8; 32];
+        deal_id_bytes[..8].copy_from_slice(&next_counter.to_be_bytes());
+        deal_id_bytes[8..16].copy_from_slice(&env.ledger().timestamp().to_be_bytes());
+        let seq = env.ledger().sequence() as u64;
+        deal_id_bytes[16..24].copy_from_slice(&seq.to_be_bytes());
+        // Fill remaining with zeros - counter + timestamp + sequence ensures uniqueness
+
+        let deal_id = BytesN::from_array(&env, &deal_id_bytes);
+        let deal = Deal {
+            id: deal_id.clone(),
+            buyer: buyer.clone(),
+            seller: seller.clone(),
+            token: token.clone(),
+            amount,
+            expires_at,
+            state: DealState::Created,
+            court: Option::None,
+            settled: false,
+            split_bps: Option::None,
+        };
+
+        // Use BytesN<32> directly as instance storage key
+        env.storage().instance().set(&deal_id, &deal);
+        deal_id
+    }
+
+    pub fn cancel(env: Env, deal_id: BytesN<32>) {
+        let mut deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(
+            matches!(deal.state, DealState::Created),
+            "Deal not in Created state"
+        );
+        deal.buyer.require_auth();
+
+        deal.state = DealState::Cancelled;
+        env.storage().instance().set(&deal_id, &deal);
+    }
+
+    pub fn fund(env: Env, deal_id: BytesN<32>) {
+        let mut deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(
+            matches!(deal.state, DealState::Created),
+            "Deal not in Created state"
+        );
+        deal.buyer.require_auth();
+
+        let paused: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("paused"))
+            .unwrap();
+        assert!(!paused, "Contract paused");
+
+        // Transfer token from buyer to escrow
+        token_client::TokenClient::new(&env, &deal.token).transfer(
+            &deal.buyer,
+            &env.current_contract_address(),
+            &deal.amount,
+        );
+
+        // Mint receipt to seller
+        let receipt: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("receipt"))
+            .unwrap();
+        receipt_client::ReceiptClient::new(&env, &receipt).mint(&deal.seller, &deal.amount);
+
+        deal.state = DealState::Funded;
+        env.storage().instance().set(&deal_id, &deal);
+        env.storage().instance().extend_ttl(100, 200);
+    }
+
+    pub fn mark_delivered(env: Env, deal_id: BytesN<32>) {
+        let mut deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(
+            matches!(deal.state, DealState::Funded),
+            "Deal not in Funded state"
+        );
+        deal.seller.require_auth();
+
+        deal.state = DealState::Delivered;
+        env.storage().instance().set(&deal_id, &deal);
+        env.storage().instance().extend_ttl(100, 200);
+    }
+
+    pub fn release(env: Env, deal_id: BytesN<32>) {
+        let deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(
+            matches!(deal.state, DealState::Delivered),
+            "Deal not in Delivered state"
+        );
+        deal.buyer.require_auth();
+
+        Self::settle(&env, &deal);
+    }
+
+    pub fn dispute(env: Env, deal_id: BytesN<32>) {
+        let mut deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(
+            matches!(deal.state, DealState::Funded) || matches!(deal.state, DealState::Delivered),
+            "Deal not disputable"
+        );
+        deal.buyer.require_auth();
+
+        let court: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("court"))
+            .unwrap();
+        let _case_id: u64 = court_client::CourtClient::new(&env, &court).open_case(
+            &deal.id,
+            &deal.buyer,
+            &deal.seller,
+            &deal.amount,
+        );
+
+        deal.state = DealState::Disputed;
+        env.storage().instance().set(&deal_id, &deal);
+        env.storage().instance().extend_ttl(100, 200);
+    }
+
+    pub fn resolve(env: Env, deal_id: BytesN<32>, split_bps: u32) {
+        let court: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("court"))
+            .unwrap();
+        court.require_auth();
+
+        let mut deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(
+            matches!(deal.state, DealState::Disputed),
+            "Deal not in Disputed state"
+        );
+        assert!(!deal.settled, "Already settled");
+        assert!(split_bps <= 10000, "Split exceeds 10000 bps");
+
+        deal.split_bps = Option::Some(split_bps);
+        deal.state = DealState::Resolved;
+        deal.settled = true;
+        env.storage().instance().set(&deal_id, &deal);
+
+        Self::settle_with_split(&env, &deal);
+    }
+
+    pub fn expire(env: Env, deal_id: BytesN<32>) {
+        let mut deal: Deal = env.storage().instance().get(&deal_id).unwrap();
+        assert!(env.ledger().timestamp() >= deal.expires_at, "Not expired");
+        assert!(!deal.settled, "Already settled");
+
+        match deal.state {
+            DealState::Created => {
+                deal.state = DealState::Cancelled;
+                deal.settled = true;
+                env.storage().instance().set(&deal_id, &deal);
+                // No settlement needed for Created state - no funds were transferred
+            }
+            DealState::Funded => {
+                deal.state = DealState::Refunded;
+                deal.settled = true;
+                env.storage().instance().set(&deal_id, &deal);
+                Self::settle_refund(&env, &deal);
+            }
+            DealState::Delivered => {
+                deal.state = DealState::Released; // Libera ao vendedor
+                deal.settled = true;
+                env.storage().instance().set(&deal_id, &deal);
+                Self::settle(&env, &deal);
+            }
+            DealState::Disputed => {} // Disputed não expira, aguarda resolução
+            _ => {}
+        }
+    }
+
+    fn settle_refund(env: &Env, deal: &Deal) {
+        let fee_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("feebps"))
+            .unwrap();
+        let treasury: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("treasury"))
+            .unwrap();
+        let receipt: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("receipt"))
+            .unwrap();
+        let reputation: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("reputatn"))
+            .unwrap();
+
+        let fee = (deal.amount * fee_bps as i128) / 10000;
+        let buyer_refund = deal.amount - fee;
+
+        // Refund buyer (full amount minus fee)
+        if buyer_refund > 0 {
+            token_client::TokenClient::new(env, &deal.token).transfer(
+                &env.current_contract_address(),
+                &deal.buyer,
+                &buyer_refund,
+            );
+        }
+        // Transfer fee to treasury
+        if fee > 0 {
+            token_client::TokenClient::new(env, &deal.token).transfer(
+                &env.current_contract_address(),
+                &treasury,
+                &fee,
+            );
+        }
+        // Burn receipt from seller
+        receipt_client::ReceiptClient::new(env, &receipt).burn(&deal.seller, &deal.amount);
+        // Mint receipt to buyer (refund)
+        receipt_client::ReceiptClient::new(env, &receipt).mint(&deal.buyer, &deal.amount);
+        // Record reputation for refund
+        reputation_client::ReputationClient::new(env, &reputation).record(
+            &env.current_contract_address(),
+            &deal.buyer,
+            &0u32, // Completed
+        );
+        reputation_client::ReputationClient::new(env, &reputation).record(
+            &env.current_contract_address(),
+            &deal.seller,
+            &0u32, // Completed
+        );
+    }
+
+    pub fn bind_court(env: Env, court: Address) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        let locked: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("wlocked"))
+            .unwrap();
+        assert!(!locked, "Wiring locked");
+        env.storage()
+            .instance()
+            .set(&symbol_short!("court"), &court);
+
+        // Also bind escrow to court
+        court_client::CourtClient::new(&env, &court).bind_escrow(&env.current_contract_address());
+    }
+
+    pub fn lock_wiring(env: Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&symbol_short!("wlocked"), &true);
+    }
+
+    pub fn pause(env: Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&symbol_short!("paused"), &true);
+    }
+
+    pub fn unpause(env: Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&symbol_short!("paused"), &false);
+    }
+
+    pub fn set_token_allowed(env: Env, token: Address, allowed: bool) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        let tokens: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("atokens"))
+            .unwrap();
+        let mut filtered = Vec::new(&env);
+        for t in tokens.iter() {
+            if allowed || t != token {
+                filtered.push_back(t);
+            }
+        }
+        if allowed && !filtered.contains(&token) {
+            filtered.push_back(token);
+        }
+        env.storage()
+            .instance()
+            .set(&symbol_short!("atokens"), &filtered);
+    }
+
+    pub fn version() -> u32 {
+        1
+    }
+
+    pub fn get_deal(env: Env, deal_id: BytesN<32>) -> Deal {
+        let deals: soroban_sdk::Map<BytesN<32>, Deal> = env
+            .storage()
+            .persistent()
+            .get(&symbol_short!("deals"))
+            .unwrap_or(soroban_sdk::Map::new(&env));
+        deals.get(deal_id).unwrap()
+    }
+
+    fn settle(env: &Env, deal: &Deal) {
+        let fee_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("feebps"))
+            .unwrap();
+        let treasury: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("treasury"))
+            .unwrap();
+        let receipt: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("receipt"))
+            .unwrap();
+        let reputation: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("reputatn"))
+            .unwrap();
+
+        let fee = (deal.amount * fee_bps as i128) / 10000;
+        let seller_net = deal.amount - fee;
+
+        // Transfer to seller (always > 0 for normal release)
+        token_client::TokenClient::new(env, &deal.token).transfer(
+            &env.current_contract_address(),
+            &deal.seller,
+            &seller_net,
+        );
+        // Transfer fee to treasury (only if > 0)
+        if fee > 0 {
+            token_client::TokenClient::new(env, &deal.token).transfer(
+                &env.current_contract_address(),
+                &treasury,
+                &fee,
+            );
+        }
+        // Burn receipt
+        receipt_client::ReceiptClient::new(env, &receipt).burn(&deal.seller, &deal.amount);
+        // Record reputation
+        reputation_client::ReputationClient::new(env, &reputation).record(
+            &env.current_contract_address(),
+            &deal.buyer,
+            &0u32,
+        );
+        reputation_client::ReputationClient::new(env, &reputation).record(
+            &env.current_contract_address(),
+            &deal.seller,
+            &0u32,
+        );
+    }
+
+    fn settle_with_split(env: &Env, deal: &Deal) {
+        let split_bps = deal.split_bps.unwrap_or(0);
+        let fee_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("feebps"))
+            .unwrap();
+        let treasury: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("treasury"))
+            .unwrap();
+        let receipt: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("receipt"))
+            .unwrap();
+        let reputation: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("reputatn"))
+            .unwrap();
+
+        let fee = (deal.amount * fee_bps as i128) / 10000;
+        let seller_share = (deal.amount * split_bps as i128) / 10000;
+        let buyer_refund = deal.amount - fee - seller_share;
+
+        // Transfer to seller (only if > 0)
+        if seller_share > 0 {
+            token_client::TokenClient::new(env, &deal.token).transfer(
+                &env.current_contract_address(),
+                &deal.seller,
+                &seller_share,
+            );
+        }
+        // Transfer fee to treasury (only if > 0)
+        if fee > 0 {
+            token_client::TokenClient::new(env, &deal.token).transfer(
+                &env.current_contract_address(),
+                &treasury,
+                &fee,
+            );
+        }
+        // Refund buyer (only if > 0)
+        if buyer_refund > 0 {
+            token_client::TokenClient::new(env, &deal.token).transfer(
+                &env.current_contract_address(),
+                &deal.buyer,
+                &buyer_refund,
+            );
+        }
+        // Adjust receipt tokens: burn full amount from seller, mint shares
+        receipt_client::ReceiptClient::new(env, &receipt).burn(&deal.seller, &deal.amount);
+        if seller_share > 0 {
+            receipt_client::ReceiptClient::new(env, &receipt).mint(&deal.seller, &seller_share);
+        }
+        if buyer_refund > 0 {
+            receipt_client::ReceiptClient::new(env, &receipt).mint(&deal.buyer, &buyer_refund);
+        }
+        // Record reputation: Won/Lost based on split (Disputed already recorded by court)
+        // In a split (both buyer_refund > 0 and seller_share > 0), both parties get Won and Lost
+        if buyer_refund > 0 && seller_share > 0 {
+            // Split ruling: both parties partially won and partially lost
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.buyer,
+                &2u32, // Won
+            );
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.buyer,
+                &3u32, // Lost
+            );
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.seller,
+                &2u32, // Won
+            );
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.seller,
+                &3u32, // Lost
+            );
+        } else if buyer_refund > 0 {
+            // Buyer wins fully (seller gets nothing)
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.buyer,
+                &2u32, // Won
+            );
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.seller,
+                &3u32, // Lost
+            );
+        } else if seller_share > 0 {
+            // Seller wins fully (buyer gets nothing)
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.buyer,
+                &3u32, // Lost
+            );
+            reputation_client::ReputationClient::new(env, &reputation).record(
+                &env.current_contract_address(),
+                &deal.seller,
+                &2u32, // Won
+            );
+        }
+        // If both 0 (full fee), no reputation change beyond what court recorded
+    }
+}
+
+// Cross-contract clients
+mod token_client {
+    use soroban_sdk::{contractclient, Address, Env};
+
+    #[allow(dead_code)]
+    #[contractclient(name = "TokenClient")]
+    pub trait Token {
+        fn transfer(env: Env, from: Address, to: Address, amount: i128);
+    }
+}
+
+mod receipt_client {
+    use soroban_sdk::{contractclient, Address, Env};
+
+    #[allow(dead_code)]
+    #[contractclient(name = "ReceiptClient")]
+    pub trait Receipt {
+        fn mint(env: Env, to: Address, amount: i128);
+        fn burn(env: Env, from: Address, amount: i128);
+    }
+}
+
+mod court_client {
+    use soroban_sdk::{contractclient, Address, BytesN, Env};
+
+    #[allow(dead_code)]
+    #[contractclient(name = "CourtClient")]
+    pub trait Court {
+        fn open_case(
+            env: Env,
+            deal_id: BytesN<32>,
+            buyer: Address,
+            seller: Address,
+            amount: i128,
+        ) -> u64;
+        fn bind_escrow(env: Env, escrow: Address);
+    }
+}
+
+mod reputation_client {
+    use soroban_sdk::{contractclient, Address, Env};
+
+    #[allow(dead_code)]
+    #[contractclient(name = "ReputationClient")]
+    pub trait Reputation {
+        fn record(env: Env, caller: Address, subject: Address, kind: u32);
+    }
+}
+
+// Public client trait for integration tests
+#[contractclient(name = "EscrowCoreClient")]
+pub trait EscrowCoreClientTrait {
+    fn __constructor(env: Env);
+    fn initialize(
+        env: Env,
+        admin: &Address,
+        treasury: &Address,
+        fee_bps: &u32,
+        receipt_token: &Address,
+        reputation: &Address,
+    );
+    fn create_deal(
+        env: Env,
+        buyer: &Address,
+        seller: &Address,
+        token: &Address,
+        amount: &i128,
+        expires_at: &u64,
+    ) -> BytesN<32>;
+    fn cancel(env: Env, deal_id: &BytesN<32>);
+    fn fund(env: Env, deal_id: &BytesN<32>);
+    fn mark_delivered(env: Env, deal_id: &BytesN<32>);
+    fn release(env: Env, deal_id: &BytesN<32>);
+    fn dispute(env: Env, deal_id: &BytesN<32>);
+    fn resolve(env: Env, deal_id: &BytesN<32>, split_bps: &u32);
+    fn expire(env: Env, deal_id: &BytesN<32>);
+    fn bind_court(env: Env, court: &Address);
+    fn lock_wiring(env: Env);
+    fn pause(env: Env);
+    fn unpause(env: Env);
+    fn set_token_allowed(env: Env, token: &Address, allowed: &bool);
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{
+        contractclient,
+        testutils::{Address as _, Ledger, Register as _},
+        Address, BytesN, Env, Vec,
+    };
+
+    // Mock contracts for testing
+    mod mock_token {
+        use soroban_sdk::{contract, contractclient, contractimpl, Address, Env};
+
+        #[contract]
+        pub struct MockTokenContract;
+
+        #[contractimpl]
+        impl MockTokenContract {
+            pub fn __constructor(env: Env, admin: Address) {
+                admin.require_auth();
+            }
+            pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+                from.require_auth();
+            }
+        }
+
+        #[contractclient(name = "MockTokenClient")]
+        pub trait MockTokenClientTrait {
+            fn __constructor(env: Env, admin: &Address);
+            fn transfer(env: Env, from: &Address, to: &Address, amount: &i128);
+        }
+    }
+
+    mod mock_receipt {
+        use soroban_sdk::{contract, contractclient, contractimpl, symbol_short, Address, Env};
+
+        #[contract]
+        pub struct MockReceiptContract;
+
+        #[contractimpl]
+        impl MockReceiptContract {
+            pub fn __constructor(env: Env, admin: Address) {
+                admin.require_auth();
+                env.storage()
+                    .instance()
+                    .set(&symbol_short!("admin"), &admin);
+                env.storage()
+                    .instance()
+                    .set(&symbol_short!("minter"), &admin);
+            }
+            pub fn set_minter(env: Env, minter: Address) {
+                let admin: Address = env
+                    .storage()
+                    .instance()
+                    .get(&symbol_short!("admin"))
+                    .unwrap();
+                admin.require_auth();
+                env.storage()
+                    .instance()
+                    .set(&symbol_short!("minter"), &minter);
+            }
+            pub fn mint(env: Env, to: Address, amount: i128) {
+                let minter: Address = env
+                    .storage()
+                    .instance()
+                    .get(&symbol_short!("minter"))
+                    .unwrap();
+                minter.require_auth();
+                let key = Self::balance_key(&to);
+                let mut bal: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+                bal += amount;
+                env.storage().persistent().set(&key, &bal);
+            }
+            pub fn burn(env: Env, from: Address, amount: i128) {
+                let minter: Address = env
+                    .storage()
+                    .instance()
+                    .get(&symbol_short!("minter"))
+                    .unwrap();
+                minter.require_auth();
+                let key = Self::balance_key(&from);
+                let mut bal: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+                bal -= amount;
+                env.storage().persistent().set(&key, &bal);
+            }
+            pub fn balance(env: Env, id: Address) -> i128 {
+                let key = Self::balance_key(&id);
+                env.storage().persistent().get(&key).unwrap_or(0)
+            }
+            fn balance_key(addr: &Address) -> (soroban_sdk::Symbol, Address) {
+                (symbol_short!("bal"), addr.clone())
+            }
+        }
+
+        #[contractclient(name = "MockReceiptClient")]
+        pub trait MockReceiptClientTrait {
+            fn __constructor(env: Env, admin: &Address);
+            fn set_minter(env: Env, minter: &Address);
+            fn mint(env: Env, to: &Address, amount: &i128);
+            fn burn(env: Env, from: &Address, amount: &i128);
+            fn balance(env: Env, id: &Address) -> i128;
+        }
+    }
+
+    mod mock_court {
+        use soroban_sdk::{contract, contractclient, contractimpl, Address, BytesN, Env};
+
+        #[contract]
+        pub struct MockCourtContract;
+
+        #[contractimpl]
+        impl MockCourtContract {
+            pub fn __constructor(env: Env, admin: Address) {
+                admin.require_auth();
+            }
+            pub fn open_case(
+                env: Env,
+                deal_id: BytesN<32>,
+                buyer: Address,
+                seller: Address,
+                amount: i128,
+            ) -> u64 {
+                // Return a dummy case ID
+                1
+            }
+            pub fn bind_escrow(env: Env, escrow: Address) {
+                // No-op for testing
+                let _ = escrow;
+            }
+        }
+
+        #[contractclient(name = "MockCourtClient")]
+        pub trait MockCourtClientTrait {
+            fn __constructor(env: Env, admin: &Address);
+            fn open_case(
+                env: Env,
+                deal_id: &BytesN<32>,
+                buyer: &Address,
+                seller: &Address,
+                amount: &i128,
+            ) -> u64;
+            fn bind_escrow(env: Env, escrow: &Address);
+        }
+    }
+
+    mod mock_reputation {
+        use soroban_sdk::{contract, contractclient, contractimpl, contracttype, Address, Env};
+
+        #[contracttype]
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct ReputationStats {
+            pub completed: u32,
+            pub disputed: u32,
+            pub won: u32,
+            pub lost: u32,
+        }
+
+        #[contracttype]
+        pub enum DataKey {
+            Stats(Address),
+        }
+
+        #[contract]
+        pub struct MockReputationContract;
+
+        #[contractimpl]
+        impl MockReputationContract {
+            pub fn __constructor(env: Env, admin: Address) {
+                admin.require_auth();
+                let _ = admin;
+            }
+            pub fn record(env: Env, caller: Address, subject: Address, kind: u32) {
+                caller.require_auth();
+                let mut stats: ReputationStats = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::Stats(subject.clone()))
+                    .unwrap_or(ReputationStats {
+                        completed: 0,
+                        disputed: 0,
+                        won: 0,
+                        lost: 0,
+                    });
+
+                match kind {
+                    0 => stats.completed += 1, // Completed
+                    1 => stats.disputed += 1,  // Disputed
+                    2 => stats.won += 1,       // Won
+                    3 => stats.lost += 1,      // Lost
+                    _ => {}
+                }
+
+                env.storage()
+                    .persistent()
+                    .set(&DataKey::Stats(subject.clone()), &stats);
+            }
+            pub fn get_completed(env: Env, subject: Address) -> u32 {
+                let stats: ReputationStats = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::Stats(subject))
+                    .unwrap_or(ReputationStats {
+                        completed: 0,
+                        disputed: 0,
+                        won: 0,
+                        lost: 0,
+                    });
+                stats.completed
+            }
+        }
+
+        #[contractclient(name = "MockReputationClient")]
+        pub trait MockReputationClientTrait {
+            fn __constructor(env: Env, admin: &Address);
+            fn record(env: Env, caller: &Address, subject: &Address, kind: &u32);
+            fn get_completed(env: Env, subject: &Address) -> u32;
+        }
+    }
+
+    fn setup(
+        env: &Env,
+    ) -> (
+        Address,
+        Address,
+        Address,
+        Address,
+        Address,
+        Address,
+        Address,
+        Address,
+        Address,
+    ) {
+        let admin = Address::generate(env);
+        let treasury = Address::generate(env);
+        let receipt = mock_receipt::MockReceiptContract.register(env, None, (&admin,));
+        let reputation = mock_reputation::MockReputationContract.register(env, None, (&admin,));
+        let court = mock_court::MockCourtContract.register(env, None, (&admin,));
+        let token = mock_token::MockTokenContract.register(env, None, (&admin,));
+        let buyer = Address::generate(env);
+        let seller = Address::generate(env);
+        let fee_bps = 100_u32;
+
+        let escrow_id = EscrowCoreContract.register(env, None, ());
+        let escrow_client = EscrowCoreClient::new(env, &escrow_id);
+        escrow_client.initialize(&admin, &treasury, &fee_bps, &receipt, &reputation);
+        escrow_client.set_token_allowed(&token, &true);
+        escrow_client.bind_court(&court);
+        escrow_client.lock_wiring();
+
+        // Set escrow as minter for receipt token
+        let receipt_client = mock_receipt::MockReceiptClient::new(env, &receipt);
+        receipt_client.set_minter(&escrow_id);
+
+        (
+            admin, treasury, receipt, reputation, court, token, buyer, seller, escrow_id,
+        )
+    }
+
+    #[test]
+    fn test_create_deal() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        assert_eq!(deal_id.len(), 32);
+    }
+
+    #[test]
+    fn test_version() {
+        let env = Env::default();
+        assert_eq!(EscrowCoreContract::version(), 1);
+    }
+
+    // ===== INTEGRATION TESTS =====
+
+    #[test]
+    fn test_happy_path_create_fund_deliver_release() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, receipt, reputation, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+        let receipt_client = mock_receipt::MockReceiptClient::new(&env, &receipt);
+        let rep_client = mock_reputation::MockReputationClient::new(&env, &reputation);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+
+        // Create deal
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        assert!(!deal_id.to_array().iter().all(|&b| b == 0));
+
+        // Fund deal (buyer auth)
+        escrow_client.fund(&deal_id);
+
+        // Verify receipt minted to seller
+        assert_eq!(receipt_client.balance(&seller), 1000);
+
+        // Mark delivered (seller auth)
+        escrow_client.mark_delivered(&deal_id);
+
+        // Release (buyer auth)
+        escrow_client.release(&deal_id);
+
+        // Verify receipt burned
+        assert_eq!(receipt_client.balance(&seller), 0);
+
+        // Verify reputation recorded for both parties
+        assert_eq!(rep_client.get_completed(&buyer), 1);
+        assert_eq!(rep_client.get_completed(&seller), 1);
+    }
+
+    #[test]
+    fn test_cancel_before_fund() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+
+        // Buyer cancels
+        escrow_client.cancel(&deal_id);
+    }
+
+    #[test]
+    fn test_expiry_refund_before_fund() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+
+        // Advance past expiry
+        env.ledger().set_timestamp(expires_at + 1);
+
+        // Expire (anyone can call)
+        escrow_client.expire(&deal_id);
+    }
+
+    #[test]
+    fn test_expiry_refund_after_fund_no_delivery() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, receipt, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+        let receipt_client = mock_receipt::MockReceiptClient::new(&env, &receipt);
+
+        let expires_at = env.ledger().timestamp() + 86400;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+
+        // Verify receipt minted
+        assert_eq!(receipt_client.balance(&seller), 1000);
+
+        // Advance past expiry
+        env.ledger().set_timestamp(expires_at + 1);
+
+        // Expire - should refund buyer
+        escrow_client.expire(&deal_id);
+
+        // Receipt should be burned
+        assert_eq!(receipt_client.balance(&seller), 0);
+    }
+
+    #[test]
+    fn test_expiry_release_after_delivered() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, receipt, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+        let receipt_client = mock_receipt::MockReceiptClient::new(&env, &receipt);
+
+        let expires_at = env.ledger().timestamp() + 86400;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+        escrow_client.mark_delivered(&deal_id);
+
+        // Advance past expiry
+        env.ledger().set_timestamp(expires_at + 1);
+
+        // Expire - should release to seller (temporary policy)
+        escrow_client.expire(&deal_id);
+
+        // Receipt should be burned
+        assert_eq!(receipt_client.balance(&seller), 0);
+    }
+
+    // ===== NEGATIVE AUTHORIZATION TESTS (from ARCHITECTURE.md §7.3) =====
+
+    #[test]
+    #[should_panic(expected = "Deal not in Disputed state")]
+    fn test_negative_double_settlement_release_then_resolve_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+        escrow_client.mark_delivered(&deal_id);
+
+        // Release first
+        escrow_client.release(&deal_id);
+
+        // Try to resolve after release (should fail - deal is Released, not Disputed)
+        escrow_client.resolve(&deal_id, &5000);
+    }
+
+    #[test]
+    #[should_panic(expected = "Not expired")]
+    fn test_negative_expire_before_expiry_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+
+        // Try to expire before expiry
+        escrow_client.expire(&deal_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Deal not in Created state")]
+    fn test_negative_cancel_after_fund_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+
+        // Try to cancel after fund
+        escrow_client.cancel(&deal_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Deal not in Funded state")]
+    fn test_negative_mark_delivered_before_fund_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+
+        // Try to mark delivered before fund
+        escrow_client.mark_delivered(&deal_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Deal not in Delivered state")]
+    fn test_negative_release_before_delivered_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+
+        // Try to release before delivered
+        escrow_client.release(&deal_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Deal not disputable")]
+    fn test_negative_dispute_in_created_state_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+
+        // Try to dispute in Created state
+        escrow_client.dispute(&deal_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Deal not in Disputed state")]
+    fn test_negative_resolve_without_dispute_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+        escrow_client.mark_delivered(&deal_id);
+
+        // Try to resolve without dispute
+        escrow_client.resolve(&deal_id, &5000);
+    }
+
+    #[test]
+    #[should_panic(expected = "Split exceeds 10000 bps")]
+    fn test_negative_resolve_invalid_split_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (_, _, _, _, _, token, buyer, seller, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+        escrow_client.fund(&deal_id);
+        escrow_client.mark_delivered(&deal_id);
+        escrow_client.dispute(&deal_id);
+
+        // Try to resolve with invalid split
+        escrow_client.resolve(&deal_id, &10001);
+    }
+
+    #[test]
+    #[should_panic(expected = "Token not allowed")]
+    fn test_negative_create_deal_unauthorized_token_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let receipt = mock_receipt::MockReceiptContract.register(&env, None, (&admin,));
+        let reputation = mock_reputation::MockReputationContract.register(&env, None, (&admin,));
+        let court = mock_court::MockCourtContract.register(&env, None, (&admin,));
+        let token = mock_token::MockTokenContract.register(&env, None, (&admin,));
+        let buyer = Address::generate(&env);
+        let seller = Address::generate(&env);
+        let fee_bps = 100_u32;
+
+        let escrow_id = EscrowCoreContract.register(&env, None, ());
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+        escrow_client.initialize(&admin, &treasury, &fee_bps, &receipt, &reputation);
+        escrow_client.bind_court(&court);
+        escrow_client.lock_wiring();
+        // Note: token NOT allowed
+
+        let expires_at = env.ledger().timestamp() + 86400 * 30;
+        escrow_client.create_deal(&buyer, &seller, &token, &1000, &expires_at);
+    }
+
+    #[test]
+    #[should_panic(expected = "Wiring locked")]
+    fn test_negative_bind_court_after_lock_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let (admin, _, _, _, _, _, _, _, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+
+        // Try to bind court after lock
+        let new_court = Address::generate(&env);
+        escrow_client.bind_court(&new_court);
+    }
+}

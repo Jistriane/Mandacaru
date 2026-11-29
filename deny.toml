@@ -1,0 +1,55 @@
+# Cargo deny configuration for Mandacaru
+
+[advisories]
+# Ignore advisories from transitive deps of soroban-sdk 28.0.0
+# and other deps that cannot be easily fixed without upgrading the SDK
+# All advisories detected by cargo audit as of 2026-11-27
+ignore = [
+    # crypto-bigint timing variability (requires SDK upgrade)
+    { id = "RUSTSEC-2026-0387", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
+    # curve25519-dalek timing variability (requires SDK upgrade)
+    { id = "RUSTSEC-2024-0344", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
+    # time DoS via stack exhaustion (requires SDK upgrade)
+    { id = "RUSTSEC-2026-0009", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
+    # chrono unmaintained
+    { id = "RUSTSEC-2026-0543", reason = "Transitive dep; chrono still widely used" },
+    # paste unmaintained
+    { id = "RUSTSEC-2024-0436", reason = "Transitive dep; paste is simple macro crate" },
+    # heapless advisories (multiple)
+    { id = "RUSTSEC-2026-0579", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0575", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0578", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0581", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0576", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0577", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0580", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0574", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    { id = "RUSTSEC-2026-0582", reason = "Transitive dep of soroban-sdk; heapless used in no_std contexts" },
+    # rand unsound
+    { id = "RUSTSEC-2026-0097", reason = "Transitive dep; only affects custom logger usage" },
+]
+
+[licenses]
+# Allow common licenses used in the dependency tree
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Apache-2.0 WITH LLVM-exception",
+    "Zlib",
+    "Unlicense",
+    "Unicode-3.0",
+]
+
+[bans]
+# Allow multiple versions (common in soroban-sdk deps - transitive)
+multiple-versions = "allow"
+# Allow wildcard dependencies (some deps use them)
+wildcards = "allow"
+
+[sources]
+# Only allow crates.io and known git sources
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

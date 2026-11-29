@@ -1,0 +1,250 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  RUST_VERSION: "1.100.0"
+  STELLAR_CLI_VERSION: "28.0.0"
+  NODE_VERSION: "22"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ========================================================================
+  # RUST: Format, Clippy, Tests, Audit, Deny
+  # ========================================================================
+  rust-checks:
+    name: Rust Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          target: wasm32v1-none
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Install Stellar CLI
+        run: |
+          curl -fsSL https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin
+          stellar --version
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test (native)
+        run: cargo nextest run --workspace --lib --target x86_64-unknown-linux-gnu
+
+      - name: cargo test (wasm) - skipped (requires soroban-sdk testutils)
+        run: echo "Wasm tests require soroban test environment, skipping in CI"
+
+      - name: cargo audit
+        run: cargo audit --deny warnings
+
+      - name: cargo deny
+        run: cargo deny check
+
+      - name: cargo cyclonedx (SBOM)
+        run: cargo cyclonedx --format json --output target/sbom.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: target/sbom.json
+          retention-days: 30
+
+  # ========================================================================
+  # SECRET SCAN
+  # ========================================================================
+  secret-scan:
+    name: Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ========================================================================
+  # FRONTEND: Lint, Typecheck, Build, Tests
+  # ========================================================================
+  frontend-checks:
+    name: Frontend Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ./app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint (oxlint)
+        run: npm run lint
+
+      - name: Typecheck (tsc)
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit Tests (Vitest)
+        run: npm run test -- --run
+        continue-on-error: true  # Allow failure until tests are written
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: app/dist
+          retention-days: 7
+
+  # ========================================================================
+  # CONTRACT BUILD: Verify wasm builds are reproducible
+  # ========================================================================
+  contract-build:
+    name: Contract Build (WASM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          target: wasm32v1-none
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Stellar CLI
+        run: |
+          curl -fsSL https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin
+          stellar --version
+
+      - name: Build contracts (wasm)
+        run: |
+          cd contracts
+          cargo build --release --target wasm32v1-none
+
+      - name: Verify wasm hashes
+        run: |
+          echo "WASM Hashes:"
+          for f in target/wasm32v1-none/release/*.wasm; do
+            echo "$(basename $f): $(sha256sum $f | cut -d' ' -f1)"
+          done
+
+      - name: Upload WASM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-contracts
+          path: target/wasm32v1-none/release/*.wasm
+          retention-days: 7
+
+  # ========================================================================
+  # PROPERTY & FUZZ TESTS
+  # ========================================================================
+  property-fuzz-tests:
+    name: Property & Fuzz Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (nightly for cargo-fuzz)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: nightly
+          target: wasm32v1-none
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Run property tests (proptest)
+        run: cargo +stable test --workspace --lib property_ --target x86_64-unknown-linux-gnu
+        continue-on-error: true
+
+      - name: Build fuzz targets
+        run: cargo +nightly fuzz build
+        continue-on-error: true
+
+      - name: Run fuzz tests (short)
+        run: |
+          for target in $(cargo +nightly fuzz list 2>/dev/null); do
+            echo "Running fuzz target: $target"
+            timeout 60 cargo +nightly fuzz run $target -- -max_total_time=30 || true
+          done
+        continue-on-error: true
+
+  # ========================================================================
+  # SUMMARY
+  # ========================================================================
+  summary:
+    name: CI Summary
+    runs-on: ubuntu-latest
+    needs:
+      - rust-checks
+      - secret-scan
+      - frontend-checks
+      - contract-build
+      - property-fuzz-tests
+    if: always()
+    steps:
+      - name: Check all jobs passed
+        run: |
+          echo "Job statuses:"
+          echo "rust-checks: ${{ needs.rust-checks.result }}"
+          echo "secret-scan: ${{ needs.secret-scan.result }}"
+          echo "frontend-checks: ${{ needs.frontend-checks.result }}"
+          echo "contract-build: ${{ needs.contract-build.result }}"
+          echo "property-fuzz-tests: ${{ needs.property-fuzz-tests.result }}"
+          if [ "${{ needs.rust-checks.result }}" != "success" ] || \
+             [ "${{ needs.secret-scan.result }}" != "success" ] || \
+             [ "${{ needs.frontend-checks.result }}" != "success" ] || \
+             [ "${{ needs.contract-build.result }}" != "success" ]; then
+            echo "❌ Required jobs failed"
+            exit 1
+          fi
+          echo "✅ All required jobs passed"

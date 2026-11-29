@@ -1,0 +1,46 @@
+[package]
+name = "mandacaru-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+mandacaru-integration-tests = { path = "../tests" }
+arbitrary = { version = "1.3", features = ["derive"] }
+soroban-sdk = { workspace = true, features = ["testutils", "alloc"] }
+reputation = { path = "../contracts/reputation" }
+receipt_token = { path = "../contracts/receipt_token" }
+arbiter_court = { path = "../contracts/arbiter_court" }
+escrow_core = { path = "../contracts/escrow_core" }
+
+[[bin]]
+name = "fuzz_escrow_invariants"
+path = "fuzz_targets/fuzz_escrow_invariants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_arbiter_invariants"
+path = "fuzz_targets/fuzz_arbiter_invariants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_receipt_token_invariants"
+path = "fuzz_targets/fuzz_receipt_token_invariants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_reputation_invariants"
+path = "fuzz_targets/fuzz_reputation_invariants.rs"
+test = false
+doc = false
+bench = false
