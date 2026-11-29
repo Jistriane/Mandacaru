@@ -15,7 +15,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 |---|-----------|------|--------|----------|
 | F1 | Alta | `contracts/escrow_core/src/lib.rs:215-224` | ✅ **CORRIGIDO** | `release()` grava `Released` + `settled = true` antes de `settle()`. Testes de double-settlement adicionados. |
 | F2 | Alta | `contracts/escrow_core/src/lib.rs:433-440` | ✅ **CORRIGIDO** | `get_deal()` lê de `persistent` com chave `(deal, deal_id)`. TTL estendido em leitura. |
-| F3 | Alta | `contracts/escrow_core/src/lib.rs:519-521` | ✅ **CORRIGIDO** | Validação `split_bps <= 10000 - fee_bps`; cálculo sobre `amount_after_fee`. |
+| F3 | Alta | `contracts/escrow_core/src/lib.rs:519-521` | ✅ **CORRIGIDO** | Split aplicado sobre `amount_after_fee` com validação `split_bps <= 10000`; `buyer_refund` é o restante por subtração, logo nunca negativo. |
 | F4 | Alta | `contracts/escrow_core/src/lib.rs:91-153` | ✅ **CORRIGIDO** | `buyer.require_auth()` adicionado; deals em `persistent` storage com TTL baseado na expiração. |
 | F5 | Média | `initialize()` dos 4 contratos | ✅ **CORRIGIDO** | Inicialização movida para `__constructor` (init atômico). |
 | F6 | Média | `contracts/arbiter_court/src/lib.rs` (`rule`) | ✅ **CORRIGIDO** | `dispute_deadline` + `expire_dispute()` (regra padrão: reembolso total ao buyer). |
@@ -31,7 +31,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 | Admin functions require `admin.require_auth()` | Sim | `initialize`, `pause`, `unpause`, `set_token_allowed`, `bind_court`, `lock_wiring` (escrow); `bind_escrow`, `add_arbiter`, `remove_arbiter`, `lock_wiring` (court); `set_minter` (receipt); `add_writer` (reputation). Não existem `add_allowed_token`, `remove_allowed_token`, `set_fee_bps` nem `set_treasury`: fee e treasury só são definidos no `initialize`. |
 | Deal actions require correct party auth | Sim | `fund`, `release`, `dispute`, `cancel` exigem buyer; `mark_delivered` exige seller. `create_deal` exige `buyer.require_auth()` (F4 corrigido). `expire` é público por desenho. |
 | Cross-contract calls restricted to authorized contracts | Sim | `resolve` exige auth do court gravado; `open_case` exige auth do escrow gravado; `mint`/`burn` exigem auth do minter; `record` exige auth do `caller` e `caller` na lista de writers. |
-| Wiring locked after deployment (`lock_wiring()`) | Pendente | Existe só em `escrow_core` e `arbiter_court`; `bind_court` e `bind_escrow` verificam o lock. Não é chamado por `ctg wire`. `set_minter` e `add_writer` não têm lock. Estado on-chain informado: `wlocked = false` [VERIFICAR]. |
+| Wiring locked after deployment (`lock_wiring()`) | Sim (on-chain) | Existe só em `escrow_core` e `arbiter_court`; `bind_court` e `bind_escrow` verificam o lock. Não é chamado por `ctg wire`, foi executado manualmente. Estado on-chain em 2026-11-29: `wlocked = true` nos dois contratos (lido com `stellar contract read`). `set_minter` e `add_writer` não têm lock. |
 | Initialization protected | Sim | Inicialização movida para `__constructor` nos 4 contratos (F5 corrigido). `initialize()` mantido para compatibilidade (no-op). |
 | Reentrancy | Parcial | O host Soroban não permite reentrada no mesmo contrato. `resolve` e `expire` gravam o estado antes das chamadas externas. `release` não grava estado nenhum (F1). |
 
@@ -49,7 +49,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 | Check | Status | Evidence |
 |-------|--------|----------|
 | Token allowlist enforced | Sim | `atokens` checado em `create_deal`. A lista começa vazia e o `postDeploy` não adiciona token. |
-| Amount validation | Sim | `amount > 0`; `overflow-checks = true` no perfil release. Validação `split_bps + fee_bps <= 10000` implementada em `settle_with_split` (F3 corrigido). |
+| Amount validation | Sim | `amount > 0`; `overflow-checks = true` no perfil release. Validação `split_bps <= 10000` em `settle_with_split` sobre `amount_after_fee` (F3 corrigido). |
 | Fee calculation bounded (≤ 10000 bps) | Sim | `assert!(fee_bps <= 10000)` no `initialize` (agora `__constructor`). |
 | Receipt token non-transferable | Parcial | `transfer` falha com `txenabled = false` e não há setter para ligar. Não existem `transfer_from` nem `burn_from`, então o contrato **não** implementa a interface SEP-41 completa. `approve` existe e grava allowance sem uso. |
 | Receipt mint/burn flow | Sim | Mint ao seller no `fund`; burn total no `release`/`expire`; no refund, burn do seller e mint ao buyer; no `resolve`, burn total e mint das partes. Testes de integração cobrem. |
@@ -63,7 +63,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 | Árbitro independente das partes | Sim | Filtro remove buyer e seller da lista de árbitros elegíveis no `open_case`. |
 | Evidence window enforced | Parcial | `submit_evidence` exige `now <= evidence_window_end` e emite evento `EvidenceSubmitted` com hash. Sem `require_auth` do submitter. |
 | Only arbiter can rule | Sim | `rule()` exige `case.arbiter.require_auth()` e `now > evidence_window_end` e `now <= dispute_deadline`. |
-| Split validation | Sim | `split_bps <= 10000` e validação `split_bps <= 10000 - fee_bps` no escrow (F3 corrigido). |
+| Split validation | Sim | `split_bps <= 10000` no escrow, aplicado sobre `amount_after_fee` (F3 corrigido). |
 | Case binding to escrow only | Sim | `open_case()` exige auth do escrow gravado. |
 | Dispute deadline enforced | Sim | `dispute_deadline` configurado no `__constructor`; `expire_dispute()` permite regra padrão (0 bps = reembolso total) após deadline (F6 corrigido). |
 
@@ -100,7 +100,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 | Reentrância | Host Soroban bloqueia reentrada no mesmo contrato; CEI (estado terminal antes de transferências); `release` grava `Released`+`settled` antes de `settle` | Teste `test_reentrancy_protection_on_release` com token mock reentrante |
 | Authorization bypass | `bind_*` restritos ao admin; `lock_wiring` disponível, não acionado por `ctg wire` | `test_negative_bind_court_after_lock_fails` |
 | Reputation failure blocks settlement | Não mitigado v1: falha em `record` reverte tudo. v2: `try_call` + evento `ReputationRecordFailed` planejado | Não há teste com reputation falhando |
-| Fee divergence | Fee só no `escrow_core`; validação `split_bps + fee_bps <= 10000` implementada | Property test I3 checa aritmética; teste `test_negative_resolve_split_exceeds_after_fee_fails` |
+| Fee divergence | Fee só no `escrow_core`; split aplicado sobre `amount_after_fee` | Property test I3 checa aritmética; teste `test_resolve_full_split_after_fee_succeeds` |
 | Oracle | N/A — no oracles | — |
 | Front-running | Inicialização atômica via `__constructor` (F5 corrigido). Janela deploy→init eliminada | — |
 

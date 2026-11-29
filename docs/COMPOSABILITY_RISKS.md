@@ -104,7 +104,7 @@
 **Mitigação:**
 - Inicialização movida para `__constructor` nos 4 contratos (init atômico) — **IMPLEMENTADO**
 - `bind_*` só aceitam chamadas do admin
-- `lock_wiring()` impede refiação em `escrow_core` e `arbiter_court` quando acionado; `bind_court` (`escrow_core`) e `bind_escrow` (`arbiter_court`) verificam `wlocked` antes de gravar. `ctg wire` não o chama (pendente decisão).
+- `lock_wiring()` impede refiação em `escrow_core` e `arbiter_court` quando acionado; `bind_court` (`escrow_core`) e `bind_escrow` (`arbiter_court`) verificam `wlocked` antes de gravar. `ctg wire` não o chama; foi executado manualmente e `wlocked = true` está confirmado on-chain nos dois contratos.
 - Evento `Wired`: **não implementado** (só existem `DealCreated` e `CaseOpened`) — planejado
 - `ctg status` verifica bindings esperados vs atuais
 
@@ -182,7 +182,7 @@
 | 11 | Contrato reentrante mock | escrow_core | `release` | Falha | ✅ Testado (`test_reentrancy_protection_on_release`) |
 | 12 | `release` duas vezes / `release` → `expire` | escrow_core | `release`/`expire` | Falha | ✅ **CORRIGIDO** (`test_negative_double_release_fails`, `test_negative_release_then_expire_fails`) |
 | 13 | `create_deal` sem auth do buyer | escrow_core | `create_deal` | Falha | ✅ **CORRIGIDO** (`buyer.require_auth()` implementado) |
-| 14 | `rule` com `split_bps + fee_bps > 10000` | arbiter_court → escrow_core | `rule`/`resolve` | Falha | ✅ **CORRIGIDO** (validação `split_bps <= 10000 - fee_bps` + teste `test_negative_resolve_split_exceeds_after_fee_fails`) |
+| 14 | `rule` com `split_bps` > 10000 | arbiter_court → escrow_core | `rule`/`resolve` | Falha | ✅ **CORRIGIDO** (validação `split_bps <= 10000` sobre `amount_after_fee`; `buyer_refund` nunca negativo; teste `test_resolve_full_split_after_fee_succeeds`) |
 
 ### Invariantes Financeiras (I1–I7)
 
@@ -190,7 +190,7 @@
 |----|------------|-------------|
 | I1 | Saldo token no escrow = soma depósitos abertos | Property test |
 | I2 | Supply recibo = soma depósitos financiados não liquidados | Property test |
-| I3 | `seller_net + fee + buyer_refund = amount` | Property test + validação `split_bps <= 10000 - fee_bps` em `settle_with_split` |
+| I3 | `seller_net + fee + buyer_refund = amount` | Property test + validação `split_bps <= 10000` sobre `amount_after_fee` em `settle_with_split` |
 | I4 | Estados terminais não transitam | Unit (state machine) + testes double-settlement |
 | I5 | `split_bps ≤ 10000` | Unit (validation) |
 | I6 | Cada deposit liquidado no máximo uma vez | Integration + testes double-settlement |

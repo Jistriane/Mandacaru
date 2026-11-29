@@ -40,10 +40,10 @@ export default defineConfig({
   ],
   smoke: {
     reads: [
-      { contract: "reputation", method: "version" },
-      { contract: "receipt_token", method: "version" },
-      { contract: "arbiter_court", method: "version" },
-      { contract: "escrow_core", method: "version" }
+      { contract: "reputation", method: "version", expect: { matcher: "equals", value: "1" } },
+      { contract: "receipt_token", method: "version", expect: { matcher: "equals", value: "1" } },
+      { contract: "arbiter_court", method: "version", expect: { matcher: "equals", value: "1" } },
+      { contract: "escrow_core", method: "version", expect: { matcher: "equals", value: "1" } }
     ]
   },
   frontend: {

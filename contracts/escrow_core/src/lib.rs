@@ -1,9 +1,25 @@
 #![no_std]
 #![allow(unused_imports)]
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
-    Symbol, Vec,
+    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error,
+    symbol_short, Address, BytesN, Env, Symbol, TryFromVal, Val, Vec,
 };
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum EscrowError {
+    MissingConfig = 1,
+    DealNotFound = 2,
+    CourtNotBound = 3,
+}
+
+fn instance_config<T: TryFromVal<Env, Val>>(env: &Env, key: &Symbol) -> T {
+    env.storage()
+        .instance()
+        .get(key)
+        .unwrap_or_else(|| panic_with_error!(env, EscrowError::MissingConfig))
+}
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,11 +133,7 @@ impl EscrowCoreContract {
         amount: i128,
         expires_at: u64,
     ) -> BytesN<32> {
-        let paused: bool = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("paused"))
-            .unwrap();
+        let paused: bool = instance_config(&env, &symbol_short!("paused"));
         assert!(!paused, "Contract paused");
         assert!(amount > 0, "Amount must be positive");
         assert!(expires_at > env.ledger().timestamp(), "Expiration in past");
@@ -129,18 +141,10 @@ impl EscrowCoreContract {
         // Buyer must authorize deal creation
         buyer.require_auth();
 
-        let allowed: Vec<Address> = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("atokens"))
-            .unwrap();
+        let allowed: Vec<Address> = instance_config(&env, &symbol_short!("atokens"));
         assert!(allowed.contains(&token), "Token not allowed");
 
-        let counter: u64 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("dcounter"))
-            .unwrap();
+        let counter: u64 = instance_config(&env, &symbol_short!("dcounter"));
         let next_counter = counter + 1;
         env.storage()
             .instance()
@@ -197,7 +201,11 @@ impl EscrowCoreContract {
 
     pub fn cancel(env: Env, deal_id: BytesN<32>) {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(
             matches!(deal.state, DealState::Created),
             "Deal not in Created state"
@@ -211,18 +219,18 @@ impl EscrowCoreContract {
 
     pub fn fund(env: Env, deal_id: BytesN<32>) {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(
             matches!(deal.state, DealState::Created),
             "Deal not in Created state"
         );
         deal.buyer.require_auth();
 
-        let paused: bool = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("paused"))
-            .unwrap();
+        let paused: bool = instance_config(&env, &symbol_short!("paused"));
         assert!(!paused, "Contract paused");
 
         // Transfer token from buyer to escrow
@@ -233,11 +241,7 @@ impl EscrowCoreContract {
         );
 
         // Mint receipt to seller
-        let receipt: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("receipt"))
-            .unwrap();
+        let receipt: Address = instance_config(&env, &symbol_short!("receipt"));
         receipt_client::ReceiptClient::new(&env, &receipt).mint(&deal.seller, &deal.amount);
 
         deal.state = DealState::Funded;
@@ -247,7 +251,11 @@ impl EscrowCoreContract {
 
     pub fn mark_delivered(env: Env, deal_id: BytesN<32>) {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(
             matches!(deal.state, DealState::Funded),
             "Deal not in Funded state"
@@ -261,7 +269,11 @@ impl EscrowCoreContract {
 
     pub fn release(env: Env, deal_id: BytesN<32>) {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(
             matches!(deal.state, DealState::Delivered),
             "Deal not in Delivered state"
@@ -278,7 +290,11 @@ impl EscrowCoreContract {
 
     pub fn dispute(env: Env, deal_id: BytesN<32>) {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(
             matches!(deal.state, DealState::Funded) || matches!(deal.state, DealState::Delivered),
             "Deal not disputable"
@@ -289,7 +305,7 @@ impl EscrowCoreContract {
             .storage()
             .instance()
             .get(&symbol_short!("court"))
-            .unwrap();
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::CourtNotBound));
         let _case_id: u64 = court_client::CourtClient::new(&env, &court).open_case(
             &deal.id,
             &deal.buyer,
@@ -307,11 +323,15 @@ impl EscrowCoreContract {
             .storage()
             .instance()
             .get(&symbol_short!("court"))
-            .unwrap();
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::CourtNotBound));
         court.require_auth();
 
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(
             matches!(deal.state, DealState::Disputed),
             "Deal not in Disputed state"
@@ -330,7 +350,11 @@ impl EscrowCoreContract {
 
     pub fn expire(env: Env, deal_id: BytesN<32>) {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
-        let mut deal: Deal = env.storage().persistent().get(&deal_key).unwrap();
+        let mut deal: Deal = env
+            .storage()
+            .persistent()
+            .get(&deal_key)
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         assert!(env.ledger().timestamp() >= deal.expires_at, "Not expired");
         assert!(!deal.settled, "Already settled");
 
@@ -362,21 +386,9 @@ impl EscrowCoreContract {
     }
 
     fn settle_refund(env: &Env, deal: &Deal) {
-        let fee_bps: u32 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("feebps"))
-            .unwrap();
-        let treasury: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("treasury"))
-            .unwrap();
-        let receipt: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("receipt"))
-            .unwrap();
+        let fee_bps: u32 = instance_config(env, &symbol_short!("feebps"));
+        let treasury: Address = instance_config(env, &symbol_short!("treasury"));
+        let receipt: Address = instance_config(env, &symbol_short!("receipt"));
 
         let fee = (deal.amount * fee_bps as i128) / 10000;
         let buyer_refund = deal.amount - fee;
@@ -427,21 +439,13 @@ impl EscrowCoreContract {
             );
         }
         // Fallback to legacy single admin
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("admin"))
-            .unwrap();
+        let admin: Address = instance_config(env, &symbol_short!("admin"));
         admin.require_auth();
     }
 
     pub fn bind_court(env: Env, court: Address) {
         Self::check_admin_auth(&env);
-        let locked: bool = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("wlocked"))
-            .unwrap();
+        let locked: bool = instance_config(&env, &symbol_short!("wlocked"));
         assert!(!locked, "Wiring locked");
         env.storage()
             .instance()
@@ -480,11 +484,7 @@ impl EscrowCoreContract {
 
     pub fn set_token_allowed(env: Env, token: Address, allowed: bool) {
         Self::check_admin_auth(&env);
-        let tokens: Vec<Address> = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("atokens"))
-            .unwrap();
+        let tokens: Vec<Address> = instance_config(&env, &symbol_short!("atokens"));
         let mut filtered = Vec::new(&env);
         for t in tokens.iter() {
             if allowed || t != token {
@@ -511,11 +511,7 @@ impl EscrowCoreContract {
             .instance()
             .set(&symbol_short!("admin_cfg"), &admin_config);
         // Also update legacy admin for backward compatibility (first signer)
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("admin"))
-            .unwrap();
+        let admin: Address = instance_config(&env, &symbol_short!("admin"));
         env.events().publish(
             (Symbol::new(&env, "AdminConfigUpdated"),),
             (admin, threshold),
@@ -532,33 +528,17 @@ impl EscrowCoreContract {
             .storage()
             .persistent()
             .get(&deal_key)
-            .expect("deal not found");
+            .unwrap_or_else(|| panic_with_error!(&env, EscrowError::DealNotFound));
         // Extend TTL on read to prevent archival during deal lifetime
         Self::extend_deal_ttl(&env, &deal_key, deal.expires_at);
         deal
     }
 
     fn settle(env: &Env, deal: &Deal) {
-        let fee_bps: u32 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("feebps"))
-            .unwrap();
-        let treasury: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("treasury"))
-            .unwrap();
-        let receipt: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("receipt"))
-            .unwrap();
-        let reputation: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("reputatn"))
-            .unwrap();
+        let fee_bps: u32 = instance_config(env, &symbol_short!("feebps"));
+        let treasury: Address = instance_config(env, &symbol_short!("treasury"));
+        let receipt: Address = instance_config(env, &symbol_short!("receipt"));
+        let reputation: Address = instance_config(env, &symbol_short!("reputatn"));
 
         let fee = (deal.amount * fee_bps as i128) / 10000;
         let seller_net = deal.amount - fee;
@@ -594,32 +574,14 @@ impl EscrowCoreContract {
 
     fn settle_with_split(env: &Env, deal: &Deal) {
         let split_bps = deal.split_bps.unwrap_or(0);
-        let fee_bps: u32 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("feebps"))
-            .unwrap();
-        let treasury: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("treasury"))
-            .unwrap();
-        let receipt: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("receipt"))
-            .unwrap();
-        let reputation: Address = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("reputatn"))
-            .unwrap();
+        let fee_bps: u32 = instance_config(env, &symbol_short!("feebps"));
+        let treasury: Address = instance_config(env, &symbol_short!("treasury"));
+        let receipt: Address = instance_config(env, &symbol_short!("receipt"));
+        let reputation: Address = instance_config(env, &symbol_short!("reputatn"));
 
-        // Validate that split_bps doesn't exceed available amount after fee
-        assert!(
-            split_bps <= 10000 - fee_bps,
-            "Split exceeds available amount after fee"
-        );
+        // split_bps incide sobre amount_after_fee; o restante vai ao comprador,
+        // então split_bps <= 10000 é suficiente para garantir a solvência.
+        assert!(split_bps <= 10000, "Split exceeds 10000 bps");
 
         let fee = (deal.amount * fee_bps as i128) / 10000;
         let amount_after_fee = deal.amount - fee;
@@ -787,6 +749,7 @@ pub trait EscrowCoreClientTrait {
     fn dispute(env: Env, deal_id: &BytesN<32>);
     fn resolve(env: Env, deal_id: &BytesN<32>, split_bps: &u32);
     fn expire(env: Env, deal_id: &BytesN<32>);
+    fn get_deal(env: Env, deal_id: &BytesN<32>) -> Deal;
     fn bind_court(env: Env, court: &Address);
     fn lock_wiring(env: Env);
     fn pause(env: Env);
@@ -1441,8 +1404,7 @@ mod test {
     }
 
     #[test]
-    #[should_panic(expected = "Split exceeds available amount after fee")]
-    fn test_negative_resolve_split_exceeds_after_fee_fails() {
+    fn test_resolve_full_split_after_fee_succeeds() {
         let env = Env::default();
         env.mock_all_auths();
 
@@ -1456,9 +1418,11 @@ mod test {
         escrow_client.mark_delivered(&deal_id);
         escrow_client.dispute(&deal_id);
 
-        // Try to resolve with split_bps = 10000 (100%) but fee_bps = 100 (1%)
-        // split_bps + fee_bps = 10100 > 10000, should fail
+        // split_bps = 10000 com fee_bps = 100: o total distribuído (fee + seller + buyer)
+        // continua igual ao depósito, pois buyer_refund é calculado por subtração.
         escrow_client.resolve(&deal_id, &10000);
+        let deal = escrow_client.get_deal(&deal_id);
+        assert_eq!(deal.state, DealState::Resolved);
     }
 
     // Mock reentrant token for reentrancy testing

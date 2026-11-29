@@ -29,4 +29,17 @@ export interface Deal {
   { tag: "Resolved"; values: void } |
   { tag: "Refunded"; values: void } |
   { tag: "Cancelled"; values: void };
+
+/**
+ * Error Enum: EscrowError
+ */
+export const EscrowError = {
+  1 : { message: "MissingConfig" },
+  2 : { message: "DealNotFound" },
+  3 : { message: "CourtNotBound" }
+}
+
+export interface EscrowError {
+  message: string;
+}
     

@@ -72,6 +72,8 @@ export const CONTRACTS = {
 } as const;
 
 // Token config
+// Fallback de testnet (USDC externo, não é contrato deste projeto).
+// Em outra rede, defina VITE_USDC_TOKEN.
 export const TOKENS = {
-  usdc: import.meta.env.VITE_USDC_TOKEN || 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC', // Testnet USDC
+  usdc: import.meta.env.VITE_USDC_TOKEN || 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
 } as const;
