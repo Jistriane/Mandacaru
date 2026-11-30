@@ -14,7 +14,7 @@ arbiter_court = { path = "../contracts/arbiter_court" }
 escrow_core = { path = "../contracts/escrow_core" }
 
 [dev-dependencies]
-proptest = { workspace = true }
+proptest = { workspace = true, features = ["attr-macro"] }
 serde_json = { workspace = true }
 
 [[test]]

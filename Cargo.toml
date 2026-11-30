@@ -12,7 +12,7 @@ members = [
 [workspace.dependencies]
 soroban-sdk = "28"
 # Test dependencies
-proptest = "1.12"
+proptest = { version = "1.12", features = ["attr-macro"] }
 rand = "0.8"
 hex = "0.4"
 serde_json = "1.0"

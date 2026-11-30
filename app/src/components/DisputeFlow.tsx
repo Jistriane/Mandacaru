@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import type { Deal } from '../types/contracts';
+import { formatAmount } from '../types/contracts';
 import { isContractsConfigured, submitEvidence, rule, getCaseIdByDealId } from '../lib/contracts';
 import { useWalletContext } from '../lib/WalletProvider';
 import { NETWORK_PASSPHRASE } from '../lib/network';
@@ -78,6 +79,7 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
       };
 
       await submitEvidence(caseId, evidenceHash, signFn, address);
+      setStep('ruling');
     } catch (err) {
       setError('Failed to submit evidence: ' + (err as Error).message);
     } finally {
@@ -122,66 +124,85 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
     }
   };
 
+  // Render step indicator
+  const renderSteps = () => (
+    <div className="step-indicator mb-6" role="navigation" aria-label="Dispute steps">
+      <div className="step completed">
+        <div className="step-circle">✓</div>
+        <span className="step-label">Evidence</span>
+      </div>
+      <div className={`step ${step === 'ruling' || step === 'resolved' ? 'active' : ''} ${step === 'resolved' ? 'completed' : ''}`}>
+        <div className="step-circle">{isArbiter ? '⚖' : '⏳'}</div>
+        <span className="step-label">{isArbiter ? 'Ruling' : 'Waiting'}</span>
+      </div>
+      <div className={`step ${step === 'resolved' ? 'active completed' : ''}`}>
+        <div className="step-circle">✓</div>
+        <span className="step-label">Resolved</span>
+      </div>
+    </div>
+  );
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
-      role="presentation"
-    >
+    <div className="modal-overlay" role="presentation">
       <div
         ref={modalRef}
         tabIndex={-1}
-        className="bg-white dark:bg-gray-800 rounded-xl p-6 w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto"
+        className="modal-content"
         role="dialog"
         aria-modal="true"
         aria-labelledby="dispute-modal-title"
         aria-describedby="dispute-modal-description"
       >
         <div className="flex items-center justify-between mb-4">
-          <h2
-            id="dispute-modal-title"
-            className="text-xl font-semibold"
-          >
+          <h2 id="dispute-modal-title" className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
             Dispute: {deal.id.slice(0, 16)}...
           </h2>
           <button
             onClick={onClose}
-            className="text-gray-500 hover:text-gray-700 text-2xl p-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-500 rounded"
+            className="btn btn-ghost btn-sm"
             aria-label="Close dispute modal"
+            style={{ fontSize: '1.5rem', lineHeight: 1 }}
           >
             ×
           </button>
         </div>
 
-        <div
-          id="dispute-modal-description"
-          className="mb-4 p-3 bg-gray-50 dark:bg-gray-900 rounded-lg text-sm"
-        >
-          <p><strong>Deal:</strong> {deal.id.slice(0, 16)}...</p>
-          <p><strong>Amount:</strong> {deal.amount} USDC</p>
-          <p><strong>Buyer:</strong> {deal.buyer.slice(0, 10)}...</p>
-          <p><strong>Seller:</strong> {deal.seller.slice(0, 10)}...</p>
-          {caseId && <p><strong>Case ID:</strong> {caseId}</p>}
+        {renderSteps()}
+
+        <div id="dispute-modal-description" className="mb-4 p-3 rounded-lg text-sm" style={{ backgroundColor: 'var(--bg-secondary)' }}>
+          <dl className="grid grid-cols-2 gap-2">
+            <dt className="hint">Deal ID</dt>
+            <dd className="font-mono">{deal.id.slice(0, 16)}...</dd>
+            <dt className="hint">Amount</dt>
+            <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>{formatAmount(deal.amount)} USDC</dd>
+            <dt className="hint">Buyer</dt>
+            <dd className="font-mono address-badge">{deal.buyer.slice(0, 10)}...</dd>
+            <dt className="hint">Seller</dt>
+            <dd className="font-mono address-badge">{deal.seller.slice(0, 10)}...</dd>
+            {caseId && (
+              <>
+                <dt className="hint">Case ID</dt>
+                <dd className="font-mono">{caseId}</dd>
+              </>
+            )}
+          </dl>
         </div>
 
         {error && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 rounded-lg text-red-700 dark:text-red-300 text-sm"
-          >
+          <div role="alert" aria-live="assertive" className="alert alert-error mb-4">
             {error}
           </div>
         )}
 
         {step === 'evidence' && (
           <div className="space-y-4">
-            <h3 className="font-medium">Submit Evidence</h3>
-            <p className="text-sm text-gray-600 dark:text-gray-400">
+            <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>Submit Evidence</h3>
+            <p className="hint">
               Provide a hash (IPFS, Arweave, etc.) of your evidence documents.
               Window closes 48h after dispute opened.
             </p>
-            <label htmlFor="evidence-hash" className="sr-only">
-              Evidence hash
+            <label htmlFor="evidence-hash" className="label label-required">
+              Evidence Hash
             </label>
             <input
               id="evidence-hash"
@@ -189,34 +210,38 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
               value={evidenceHash}
               onChange={(e) => setEvidenceHash(e.target.value)}
               placeholder="Qm... or 0x..."
-              className="input-field w-full"
+              className="input-field"
               aria-describedby="evidence-hint"
             />
-            <p id="evidence-hint" className="text-xs text-gray-500">Enter IPFS, Arweave, or other content hash</p>
+            <p id="evidence-hint" className="hint">Enter IPFS, Arweave, or other content hash</p>
             <button
               onClick={handleSubmitEvidence}
-              disabled={isLoading}
-              className="btn-primary w-full disabled:opacity-50"
+              disabled={isLoading || !evidenceHash}
+              className="btn btn-primary w-full"
               aria-busy={isLoading}
             >
-              {isLoading ? 'Submitting...' : 'Submit Evidence'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Submitting...
+                </>
+              ) : (
+                'Submit Evidence'
+              )}
             </button>
           </div>
         )}
 
         {step === 'ruling' && isArbiter && (
           <div className="space-y-4">
-            <h3 className="font-medium">Issue Ruling</h3>
-            <p className="text-sm text-gray-600 dark:text-gray-400">
+            <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>Issue Ruling</h3>
+            <p className="hint">
               Allocate split in basis points (10000 = 100% to seller).
               Evidence window must be closed.
             </p>
             <div>
-              <label
-                htmlFor="split-slider"
-                className="block text-sm font-medium mb-1"
-              >
-                Seller allocation: {splitBps / 100}%
+              <label htmlFor="split-slider" className="label">
+                Seller allocation: <span id="split-value" aria-live="polite">{splitBps / 100}%</span>
               </label>
               <input
                 id="split-slider"
@@ -230,8 +255,9 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
                 aria-valuemin={0}
                 aria-valuemax={10000}
                 aria-valuenow={splitBps}
+                aria-describedby="split-value"
               />
-              <div className="flex justify-between text-xs text-gray-500">
+              <div className="flex justify-between hint mt-1">
                 <span>0% (Buyer gets all)</span>
                 <span>100% (Seller gets all)</span>
               </div>
@@ -239,42 +265,39 @@ export function DisputeFlow({ deal, isArbiter, onClose, onAction, loadingAction 
             <button
               onClick={handleRule}
               disabled={isLoading}
-              className="btn-warning w-full disabled:opacity-50"
+              className="btn btn-warning w-full"
               aria-busy={isLoading}
             >
-              {isLoading ? 'Ruling...' : 'Submit Ruling'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Ruling...
+                </>
+              ) : (
+                'Submit Ruling'
+              )}
             </button>
           </div>
         )}
 
         {step === 'ruling' && !isArbiter && (
           <div className="text-center py-8" role="status" aria-live="polite">
-            <div
-              className="animate-spin rounded-full h-12 w-12 border-4 border-blue-500 border-t-transparent mx-auto mb-4"
-              role="status"
-              aria-label="Waiting for arbiter ruling"
-            ></div>
-            <p className="text-gray-600 dark:text-gray-400">
-              Waiting for arbiter ruling...
-            </p>
-            <p className="text-sm text-gray-500 mt-2">
-              Arbiter has 48h after evidence window to rule.
-            </p>
+            <div className="spinner spinner-lg mx-auto mb-4" style={{ borderTopColor: 'var(--color-primary)' }} role="status" aria-label="Waiting for arbiter ruling"></div>
+            <p style={{ color: 'var(--text-secondary)' }}>Waiting for arbiter ruling...</p>
+            <p className="hint mt-2">Arbiter has 48h after evidence window to rule.</p>
           </div>
         )}
 
         {step === 'resolved' && (
           <div className="text-center py-8" role="status" aria-live="polite">
-            <h3 className="text-lg font-semibold">Dispute Resolved</h3>
-            <p className="text-gray-600 dark:text-gray-400 mt-2">
-              Funds have been distributed per the ruling.
-            </p>
-            <button
-              onClick={onClose}
-              className="btn-primary mt-4 w-full"
-            >
-              Close
-            </button>
+            <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4" style={{ backgroundColor: 'var(--color-success-light)', color: 'var(--color-success)' }}>
+              <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <h3 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Dispute Resolved</h3>
+            <p className="hint mt-2">Funds have been distributed per the ruling.</p>
+            <button onClick={onClose} className="btn btn-primary mt-4 w-full">Close</button>
           </div>
         )}
       </div>

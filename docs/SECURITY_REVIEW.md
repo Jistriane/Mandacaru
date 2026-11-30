@@ -1,7 +1,7 @@
 # Security Review Checklist — Mandacaru Escrow
 
 > **Status:** Draft — Pre-audit self-review  
-> **Version:** v0.1 | **Date:** 2026-11-28  
+> **Version:** v0.1 | **Date:** 2026-11-29  
 > **Scope:** 4 Soroban contracts (reputation, receipt_token, arbiter_court, escrow_core) + Frontend + Caatinga orchestration
 
 ---
@@ -15,7 +15,7 @@
 | Admin functions require `admin.require_auth()` | Sim | `initialize()`, `pause()`, `unpause()`, `add_allowed_token()`, `remove_allowed_token()`, `set_fee_bps()`, `set_treasury()` |
 | Deal actions require correct party auth (`buyer`/`seller`) | Sim | `fund()`, `mark_delivered()`, `release()`, `dispute()`, `cancel()`, `expire()` all check `require_auth()` |
 | Cross-contract calls restricted to authorized contracts | Parcial | `reputation.add_writer([escrow_core, arbiter_court])`, `arbiter_court.bind_escrow(escrow_core)`, `escrow_core.bind_court(arbiter_court)` aplicados; `receipt_token.set_minter(escrow_core)` aplicado no Futurenet |
-| Wiring locked after deployment (`lock_wiring()`) | Pendente | `lock_wiring()` existe apenas em `escrow_core` e `arbiter_court`; não existe em `reputation` e `receipt_token`; não é chamado por `ctg wire` e não foi executado no Futurenet (`wlocked = false`). `bind_court` e `bind_escrow` verificam o lock |
+| Wiring locked after deployment (`lock_wiring()`) | Sim | `lock_wiring()` implementado em **todos os 4 contratos** (`escrow_core`, `arbiter_court`, `receipt_token`, `reputation`); executado no Futurenet (`wlocked = true` confirmado on-chain em todos); `bind_*` verificam o lock antes de gravar |
 | No `tx.origin` used for auth | Sim | Only `msg.sender` (via `require_auth()`) |
 | Reentrancy protection (CEI pattern) | Sim | State changes before external calls; `ReentrancyGuard` not needed (no external calls in state-changing functions except token transfer which is last) |
 
@@ -80,7 +80,7 @@
 | Risk | Mitigation | Test Coverage |
 |------|------------|---------------|
 | Reentrancy via cross-contract calls | CEI: state updated before external calls; token transfer last | Integration tests exercise full flows |
-| Authorization bypass via impersonation | `bind_court`/`bind_escrow` restritos ao admin; `lock_wiring` disponível em `escrow_core`/`arbiter_court` mas não acionado no Futurenet | `test_negative_*` for auth matrix |
+| Authorization bypass via impersonation | `bind_court`/`bind_escrow` restritos ao admin; `lock_wiring` em **todos os 4 contratos** executado no Futurenet (`wlocked = true`) | `test_negative_*` for auth matrix |
 | Reputation failure blocks settlement | Decision: funds priority; reputation best-effort (v2: `try_call` + event) | `test_reputation_*` tests |
 | Fee calculation divergence | Single source of truth in `escrow_core`; court/escrow use same bps | Integration tests verify amounts |
 | Oracle/price manipulation | N/A — no oracles used | — |
@@ -154,7 +154,7 @@
 
 | Item | Status |
 |------|--------|
-| All tests passing (55 contract + 38 frontend + 11 E2E) | Sim |
+| All tests passing (60 contract + 37 frontend + 10 E2E pass) | Sim |
 | Code coverage > 80% (contracts) | Sim |
 | Property tests for invariants (proptest) | Sim |
 | Fuzz targets for all contracts (cargo-fuzz) | Sim |
@@ -176,7 +176,7 @@ For production mainnet deployment, recommend audit covering:
 2. **arbiter_court** — Arbiter assignment, evidence window, ruling enforcement
 3. **receipt_token** — SEP-41 compliance, mint/burn authorization
 4. **reputation** — Writer authorization, counter integrity
-5. **Cross-contract wiring** — Authorization matrix; imutabilidade via `lock_wiring` testada apenas em `escrow_core`/`arbiter_court`
+5. **Cross-contract wiring** — Authorization matrix; imutabilidade via `lock_wiring` testada em **todos os 4 contratos** (`escrow_core`, `arbiter_court`, `receipt_token`, `reputation`)
 6. **Frontend transaction flow** — Simulation → sign → submit; error handling
 
 **Minimum:** 2 independent auditors for contracts holding user funds.

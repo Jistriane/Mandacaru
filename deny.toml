@@ -9,6 +9,8 @@ ignore = [
     { id = "RUSTSEC-2026-0387", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
     # curve25519-dalek timing variability (requires SDK upgrade)
     { id = "RUSTSEC-2024-0344", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
+    # curve25519-dalek scalar multiplication bug in AVX-512 (requires SDK upgrade)
+    { id = "RUSTSEC-2026-0620", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
     # time DoS via stack exhaustion (requires SDK upgrade)
     { id = "RUSTSEC-2026-0009", reason = "Transitive dep of soroban-sdk 28.0.0; cannot fix without SDK upgrade" },
     # chrono unmaintained
@@ -40,6 +42,7 @@ allow = [
     "Zlib",
     "Unlicense",
     "Unicode-3.0",
+    "NCSA",
 ]
 
 [bans]

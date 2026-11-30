@@ -18,24 +18,33 @@ function getStateVariant(state: DealState): keyof DealState {
   return Object.keys(state)[0] as keyof DealState;
 }
 
-const getStateColor = (state: DealState) => {
+const getStateBadgeClass = (state: DealState) => {
   const variant = getStateVariant(state);
   switch (variant) {
-    case 'Created': return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300';
-    case 'Funded': return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300';
-    case 'Delivered': return 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300';
-    case 'Disputed': return 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300';
-    case 'Released': return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300';
-    case 'Resolved': return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300';
-    case 'Refunded': return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300';
-    case 'Cancelled': return 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300';
-    default: return 'bg-gray-100 text-gray-800';
+    case 'Created': return 'badge badge-info';
+    case 'Funded': return 'badge badge-warning';
+    case 'Delivered': return 'badge badge-info';
+    case 'Disputed': return 'badge badge-warning';
+    case 'Released': return 'badge badge-success';
+    case 'Resolved': return 'badge badge-success';
+    case 'Refunded': return 'badge badge-neutral';
+    case 'Cancelled': return 'badge badge-error';
+    default: return 'badge badge-neutral';
   }
 };
 
 const getStateLabel = (state: DealState) => {
   const variant = getStateVariant(state);
   return variant;
+};
+
+const getActionButtonClass = (action: 'primary' | 'secondary' | 'warning' | 'danger') => {
+  switch (action) {
+    case 'primary': return 'btn btn-primary btn-sm';
+    case 'secondary': return 'btn btn-secondary btn-sm';
+    case 'warning': return 'btn btn-warning btn-sm';
+    case 'danger': return 'btn btn-danger btn-sm';
+  }
 };
 
 export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAction }: DealCardProps) {
@@ -60,6 +69,10 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
   const expiresAtLabel = useMemo(() =>
     new Date(Number(deal.expires_at) * 1000).toLocaleDateString()
   , [deal.expires_at]);
+
+  const isExpired = useMemo(() =>
+    Number(deal.expires_at) < currentTimeSec
+  , [deal.expires_at, currentTimeSec]);
 
   const handleContractAction = async (action: string) => {
     if (!contractsReady) {
@@ -102,11 +115,11 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
   };
 
   const stateLabel = getStateLabel(deal.state);
-  const stateColor = getStateColor(deal.state);
+  const stateBadgeClass = getStateBadgeClass(deal.state);
 
   return (
     <article
-      className="bg-white dark:bg-gray-800 rounded-xl p-5 shadow-sm border border-gray-200 dark:border-gray-700"
+      className="card card-interactive p-5"
       role="region"
       aria-labelledby={`deal-${deal.id.slice(0, 16)}-title`}
     >
@@ -115,54 +128,61 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
           <div className="flex items-center gap-3 flex-wrap">
             <span
               id={`deal-${deal.id.slice(0, 16)}-title`}
-              className={`px-2 py-1 rounded-full text-xs font-medium ${stateColor}`}
+              className={stateBadgeClass}
               role="status"
               aria-live="polite"
             >
               {stateLabel}
             </span>
-            <span className="text-sm text-gray-500 dark:text-gray-400 font-mono" aria-label={`Deal ID ${deal.id.slice(0, 16)}`}>
+            <span className="text-sm font-mono" style={{ color: 'var(--text-tertiary)' }} aria-label={`Deal ID ${deal.id.slice(0, 16)}`}>
               {deal.id.slice(0, 16)}...
             </span>
+            {isExpired && !deal.settled && (
+              <span className="badge badge-error text-xs">Expired</span>
+            )}
             <button
               onClick={() => setExpanded(!expanded)}
-              className="text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-500"
+              className="btn btn-ghost btn-sm text-xs"
               aria-expanded={expanded}
               aria-controls={`deal-${deal.id.slice(0, 16)}-details`}
             >
-              {expanded ? 'Hide' : 'Show'} details
+              {expanded ? 'Hide details' : 'Show details'}
             </button>
           </div>
 
-          <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
             <div>
-              <dt className="text-gray-500 dark:text-gray-400">Buyer:</dt>
-              <dd className="font-mono ml-1">{shortAddress(deal.buyer)}</dd>
+              <dt className="hint">Buyer</dt>
+              <dd className="font-mono address-badge">{shortAddress(deal.buyer)}{isBuyer && ' (you)'}</dd>
             </div>
             <div>
-              <dt className="text-gray-500 dark:text-gray-400">Seller:</dt>
-              <dd className="font-mono ml-1">{shortAddress(deal.seller)}</dd>
+              <dt className="hint">Seller</dt>
+              <dd className="font-mono address-badge">{shortAddress(deal.seller)}{isSeller && ' (you)'}</dd>
             </div>
             <div>
-              <dt className="text-gray-500 dark:text-gray-400">Amount:</dt>
-              <dd className="font-mono ml-1">{formatAmount(deal.amount)} USDC</dd>
+              <dt className="hint">Amount</dt>
+              <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>{formatAmount(deal.amount)} USDC</dd>
             </div>
             <div>
-              <dt className="text-gray-500 dark:text-gray-400">Expires:</dt>
-              <dd className="font-mono ml-1">{expiresAtLabel}</dd>
+              <dt className="hint">Expires</dt>
+              <dd className="font-mono" style={{ color: isExpired && !deal.settled ? 'var(--color-danger)' : 'var(--text-primary)' }}>
+                {expiresAtLabel}
+                {isExpired && !deal.settled && ' (expired)'}
+              </dd>
             </div>
           </dl>
 
           {expanded && (
             <div
               id={`deal-${deal.id.slice(0, 16)}-details`}
-              className="mt-4 p-3 bg-gray-50 dark:bg-gray-900 rounded-lg text-xs space-y-1"
+              className="mt-4 p-3 rounded-lg text-xs space-y-1"
+              style={{ backgroundColor: 'var(--bg-secondary)' }}
             >
-              <div><dt className="text-gray-500">Token:</dt> <dd className="font-mono ml-1">{shortAddress(deal.token)}</dd></div>
-              <div><dt className="text-gray-500">Court:</dt> <dd className="font-mono ml-1">{deal.court ? shortAddress(deal.court) : 'Not bound'}</dd></div>
-              <div><dt className="text-gray-500">Settled:</dt> <dd className="ml-1">{deal.settled ? 'Yes' : 'No'}</dd></div>
+              <div><dt className="hint">Token</dt> <dd className="font-mono ml-1">{shortAddress(deal.token)}</dd></div>
+              <div><dt className="hint">Court</dt> <dd className="font-mono ml-1">{deal.court ? shortAddress(deal.court) : 'Not bound'}</dd></div>
+              <div><dt className="hint">Settled</dt> <dd className="ml-1">{deal.settled ? 'Yes' : 'No'}</dd></div>
               {deal.split_bps && (
-                <div><dt className="text-gray-500">Split:</dt> <dd className="ml-1">{deal.split_bps / 100}%</dd></div>
+                <div><dt className="hint">Split</dt> <dd className="ml-1">{deal.split_bps / 100}%</dd></div>
               )}
             </div>
           )}
@@ -173,55 +193,95 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
             <button
               onClick={() => handleContractAction('fund')}
               disabled={isLoading}
-              className="btn-primary text-sm py-1.5"
+              className={getActionButtonClass('primary')}
               aria-busy={isLoading}
             >
-              {isLoading ? 'Funding...' : 'Fund Deal'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Funding...
+                </>
+              ) : (
+                'Fund Deal'
+              )}
             </button>
           )}
           {canDeliver && (
             <button
               onClick={() => handleContractAction('deliver')}
               disabled={isLoading}
-              className="btn-secondary text-sm py-1.5"
+              className={getActionButtonClass('secondary')}
               aria-busy={isLoading}
             >
-              {isLoading ? 'Delivering...' : 'Mark Delivered'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Delivering...
+                </>
+              ) : (
+                'Mark Delivered'
+              )}
             </button>
           )}
           {canRelease && (
             <button
               onClick={() => handleContractAction('release')}
               disabled={isLoading}
-              className="btn-primary text-sm py-1.5"
+              className={getActionButtonClass('primary')}
               aria-busy={isLoading}
             >
-              {isLoading ? 'Releasing...' : 'Release Funds'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Releasing...
+                </>
+              ) : (
+                'Release Funds'
+              )}
             </button>
           )}
           {canDispute && !canRelease && !canDeliver && (
             <button
               onClick={() => handleContractAction('dispute')}
               disabled={isLoading}
-              className="btn-warning text-sm py-1.5"
+              className={getActionButtonClass('warning')}
               aria-busy={isLoading}
             >
-              {isLoading ? 'Opening...' : 'Open Dispute'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Opening...
+                </>
+              ) : (
+                'Open Dispute'
+              )}
             </button>
           )}
           {canExpire && !canFund && !canDeliver && !canRelease && (
             <button
               onClick={() => handleContractAction('expire')}
               disabled={isLoading}
-              className="btn-secondary text-sm py-1.5"
+              className={getActionButtonClass('secondary')}
               aria-busy={isLoading}
             >
-              {isLoading ? 'Expiring...' : 'Expire Deal'}
+              {isLoading ? (
+                <>
+                  <span className="spinner" aria-hidden="true"></span>
+                  Expiring...
+                </>
+              ) : (
+                'Expire Deal'
+              )}
             </button>
           )}
           {deal.settled && (
-            <span className="text-xs text-green-600 dark:text-green-400 text-center py-1" role="status" aria-live="polite">
+            <span className="badge badge-success text-center py-1.5" role="status" aria-live="polite">
               Settled
+            </span>
+          )}
+          {!canFund && !canDeliver && !canRelease && !canDispute && !canExpire && !deal.settled && (
+            <span className="badge badge-neutral text-center py-1.5" role="status" aria-live="polite">
+              Waiting
             </span>
           )}
         </div>

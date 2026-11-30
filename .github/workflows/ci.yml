@@ -20,7 +20,7 @@ jobs:
   rust-checks:
     name: Rust Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,11 +45,16 @@ jobs:
             | tar -xz -C /usr/local/bin
           stellar --version
 
+      - name: Install cargo tools (nextest, audit, deny, cyclonedx)
+        uses: taiki-e/install-action@nextest
+        with:
+          tool: nextest,cargo-audit,cargo-deny,cargo-cyclonedx
+
       - name: cargo fmt
         run: cargo fmt --all --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude mandacaru-fuzz --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
 
       - name: cargo test (native)
         run: cargo nextest run --workspace --lib --target x86_64-unknown-linux-gnu
@@ -125,7 +130,6 @@ jobs:
 
       - name: Unit Tests (Vitest)
         run: npm run test -- --run
-        continue-on-error: true  # Allow failure until tests are written
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -160,10 +164,9 @@ jobs:
             | tar -xz -C /usr/local/bin
           stellar --version
 
-      - name: Build contracts (wasm)
+      - name: Build contracts (wasm) using stellar contract build
         run: |
-          cd contracts
-          cargo build --release --target wasm32v1-none
+          stellar contract build
 
       - name: Verify wasm hashes
         run: |
@@ -190,6 +193,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install Rust (stable for property tests)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          target: wasm32v1-none
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run property tests (proptest)
+        run: cargo test --workspace --lib property_ --target x86_64-unknown-linux-gnu
+
       - name: Install Rust (nightly for cargo-fuzz)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -202,13 +217,8 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz
 
-      - name: Run property tests (proptest)
-        run: cargo +stable test --workspace --lib property_ --target x86_64-unknown-linux-gnu
-        continue-on-error: true
-
       - name: Build fuzz targets
         run: cargo +nightly fuzz build
-        continue-on-error: true
 
       - name: Run fuzz tests (short)
         run: |
@@ -216,7 +226,6 @@ jobs:
             echo "Running fuzz target: $target"
             timeout 60 cargo +nightly fuzz run $target -- -max_total_time=30 || true
           done
-        continue-on-error: true
 
   # ========================================================================
   # SUMMARY

@@ -64,8 +64,8 @@ describe('DealCard', () => {
 
     expect(screen.getByText(/funded/i)).toBeInTheDocument();
     expect(screen.getByText(/0x0123/i)).toBeInTheDocument(); // deal ID prefix
-    expect(screen.getByText(/buyer:/i)).toBeInTheDocument();
-    expect(screen.getByText(/seller:/i)).toBeInTheDocument();
+    expect(screen.getByText(/^buyer$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^seller$/i)).toBeInTheDocument();
     expect(screen.getByText(/1.0000000 USDC/i)).toBeInTheDocument(); // formatAmount output
   });
 
@@ -247,7 +247,7 @@ describe('DealCard', () => {
     const deal = createMockDeal();
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByText(/expires:/i)).toBeInTheDocument();
+    expect(screen.getByText(/^expires$/i)).toBeInTheDocument();
   });
 
   it('does not show dispute button when canRelease is true', () => {

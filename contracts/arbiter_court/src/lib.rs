@@ -187,6 +187,7 @@ impl ArbiterCourtContract {
 
         // Use u64 directly as instance storage key
         env.storage().instance().set(&case_id, &case);
+        #[allow(deprecated)]
         env.events().publish(
             (Symbol::new(&env, "CaseOpened"),),
             (case_id, case.deal_id.clone()),
@@ -223,6 +224,20 @@ impl ArbiterCourtContract {
         case.arbiter.require_auth();
 
         assert!(split_bps <= 10000, "Split exceeds 10000 bps");
+
+        // Validate that split + fee doesn't exceed 10000 bps to prevent insolvency
+        // Need to check escrow's fee_bps
+        let escrow: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("escrow"))
+            .unwrap();
+        let fee_bps: u32 = escrow_client::EscrowCoreClient::new(&env, &escrow).get_fee_bps();
+        assert!(
+            split_bps + fee_bps <= 10000,
+            "Split + fee exceeds 10000 bps"
+        );
+
         case.split_bps = Option::Some(split_bps);
         case.status = CaseStatus::Ruled;
         env.storage().instance().set(&case_id, &case);
@@ -236,7 +251,11 @@ impl ArbiterCourtContract {
             &1u32, // Disputed
         );
 
-        let escrow: Address = env.storage().instance().get(&symbol_short!("escrow")).unwrap();
+        let escrow: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("escrow"))
+            .unwrap();
         escrow_client::EscrowCoreClient::new(&env, &escrow).resolve(&case.deal_id, &split_bps);
     }
 
@@ -268,6 +287,7 @@ mod escrow_client {
     #[contractclient(name = "EscrowCoreClient")]
     pub trait EscrowCore {
         fn resolve(env: Env, deal_id: BytesN<32>, split_bps: u32);
+        fn get_fee_bps(env: Env) -> u32;
     }
 }
 
@@ -383,10 +403,14 @@ mod test {
         #[contractimpl]
         impl MockEscrowContract {
             pub fn resolve(_env: Env, _deal_id: BytesN<32>, _split_bps: u32) {}
+            pub fn get_fee_bps(_env: Env) -> u32 {
+                100 // Default fee_bps for testing
+            }
         }
     }
 
     #[contractclient(name = "TestMockReputationClient")]
+    #[allow(dead_code)]
     pub trait MockReputationClientTrait {
         fn __constructor(env: Env, admin: &Address);
         fn set_writers(env: Env, writers: &Vec<Address>);
@@ -394,6 +418,7 @@ mod test {
     }
 
     #[contractclient(name = "TestArbiterCourtClient")]
+    #[allow(dead_code)]
     pub trait ArbiterCourtClientTrait {
         fn __constructor(env: Env);
         fn initialize(env: Env, admin: &Address, reputation: &Address, evidence_window_secs: &u64);
@@ -412,20 +437,28 @@ mod test {
     }
 
     fn setup(env: &Env) -> (Address, Address, Address, Address, Address) {
+        #[allow(clippy::needless_borrow)]
         let admin = Address::generate(&env);
+        #[allow(clippy::needless_borrow)]
         let escrow = Address::generate(&env);
+        #[allow(clippy::needless_borrow)]
         let arbiter = Address::generate(&env);
 
         // Register mock reputation contract for cross-contract calls
+        #[allow(clippy::needless_borrow)]
         let reputation_id = mock_reputation::MockReputationContract.register(&env, None, (&admin,));
 
         // Register court contract first to get its address
+        #[allow(clippy::needless_borrow)]
         let court_id = ArbiterCourtContract.register(&env, None, ());
+        #[allow(clippy::needless_borrow)]
         let court_client = TestArbiterCourtClient::new(&env, &court_id);
         court_client.initialize(&admin, &reputation_id, &3600_u64);
 
         // Now set the court contract as authorized writer for reputation
+        #[allow(clippy::needless_borrow)]
         let rep_client = TestMockReputationClient::new(&env, &reputation_id);
+        #[allow(clippy::needless_borrow)]
         rep_client.set_writers(&Vec::from_array(&env, [court_id.clone()]));
 
         court_client.add_arbiter(&arbiter);
@@ -547,7 +580,7 @@ mod test {
 
     #[test]
     fn test_version() {
-        let env = Env::default();
+        let _env = Env::default();
         assert_eq!(ArbiterCourtContract::version(), 1);
     }
 }

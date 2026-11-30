@@ -34,6 +34,9 @@ impl ReputationContract {
         env.storage()
             .instance()
             .set(&symbol_short!("writers"), &Vec::<Address>::new(&env));
+        env.storage()
+            .instance()
+            .set(&symbol_short!("wlocked"), &false);
     }
 
     pub fn add_writer(env: Env, writer: Address) {
@@ -43,6 +46,12 @@ impl ReputationContract {
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+        let locked: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("wlocked"))
+            .unwrap();
+        assert!(!locked, "Wiring locked");
         let mut writers: Vec<Address> = env
             .storage()
             .instance()
@@ -55,6 +64,18 @@ impl ReputationContract {
                 .instance()
                 .set(&symbol_short!("writers"), &writers);
         }
+    }
+
+    pub fn lock_wiring(env: Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&symbol_short!("wlocked"), &true);
     }
 
     fn is_writer(env: &Env, caller: &Address) -> bool {
@@ -134,7 +155,7 @@ pub trait ReputationClientTrait {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, testutils::Register as _, Address, Env};
+    use soroban_sdk::{testutils::Address as _, Address, Env};
 
     #[test]
     fn test_initialize_and_add_writer() {

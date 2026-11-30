@@ -244,6 +244,14 @@
                       "val": {
                         "bool": false
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wlocked"
+                      },
+                      "val": {
+                        "bool": false
+                      }
                     }
                   ]
                 }

@@ -28,12 +28,13 @@ test.describe('Happy Path: Create → Fund → Deliver → Release', () => {
     await expect(page.getByLabel(/expiration \(days\)/i)).toBeVisible();
   });
 
-  test('should validate form fields - seller address required', async ({ page }) => {
-    // Submit empty form
-    await page.getByRole('button', { name: /create deal/i }).click();
+  test('should validate form fields - seller address invalid format', async ({ page }) => {
+    // Type invalid seller address and blur to trigger validation
+    await page.getByLabel(/seller address/i).fill('invalid');
+    await page.getByLabel(/seller address/i).blur();
 
-    // Should show validation error for seller address
-    await expect(page.getByText(/invalid seller address/i)).toBeVisible();
+    // Should show validation error for invalid seller address format
+    await expect(page.getByText(/invalid stellar address \(must be g\.\.\. 56 chars\)/i)).toBeVisible();
   });
 
   // Note: Amount validation test skipped due to controlled React input timing issues

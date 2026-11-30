@@ -15,7 +15,7 @@
 | R3 | **Reentrância lógica** | Crítico | Baixo | Estados terminais, flag `settled`, idempotência | Dupla liquidação → falha |
 | R4 | **Token arbitrário** | Alto | Baixo | Allowlist de tokens (só SAC testados) | Testes com SAC nativo + token custom |
 | R5 | **Expiração de estado (TTL)** | Médio | Médio | `extend_ttl` em todo acesso; restore documentado | Avanço de ledger no teste |
-| R6 | **Fiação incorreta** | Alto | Baixo | One-shot (`__constructor`), `bind_*` restrito ao admin, evento `Wired`, verificação em `ctg status`; `lock_wiring` em `escrow_core`/`arbiter_court` (não acionado por `ctg wire`) | Testes negativos de bind |
+| R6 | **Fiação incorreta** | Alto | Baixo | One-shot (`__constructor`), `bind_*` restrito ao admin, evento `Wired`, verificação em `ctg status`; `lock_wiring` em **todos os 4 contratos** (`escrow_core`, `arbiter_court`, `receipt_token`, `reputation`) executado no Futurenet | Testes negativos de bind |
 | R7 | **Centralização** | Médio | Alto | Admin multisig; painel de árbitros v2; limitações documentadas | Documentado |
 | R8 | **Acoplamento de falha** | Alto | Baixo | **Decisão:** fundos têm prioridade; `try_call` para reputation v2 | Teste com reputation falhando |
 | R9 | **Orçamento de recursos** | Médio | Baixo | Medição com simulação e `ctg estimate` | Teste caminho pesado (resolve) |
@@ -106,11 +106,11 @@
 **Mitigação:**
 - One-shot: `__constructor` inicializa admin atomicamente
 - `bind_*` só aceitam chamadas do admin
-- `lock_wiring()` impede refiação em `escrow_core` e `arbiter_court` quando acionado; `ctg wire` não o chama, e no Futurenet ele não foi acionado (`wlocked = false`). `bind_court` (`escrow_core`) e `bind_escrow` (`arbiter_court`) verificam `wlocked` antes de gravar. Os demais contratos não possuem essa função.
+- `lock_wiring()` impede refiação em **todos os 4 contratos** (`escrow_core`, `arbiter_court`, `receipt_token`, `reputation`); executado no Futurenet (`wlocked = true` confirmado on-chain em todos). `bind_court` (`escrow_core`) e `bind_escrow` (`arbiter_court`) verificam `wlocked` antes de gravar. `receipt_token.set_minter()` e `reputation.add_writer()` também verificam `wlocked`.
 - Evento `Wired` emitido em cada passo
 - `ctg status` verifica bindings esperados vs atuais
 
-**Teste:** `bind_court` com endereço errado → falha; `bind_court` após `lock_wiring` → falha.
+**Teste:** `bind_court` com endereço errado → falha; `bind_court` após `lock_wiring` → falha; `set_minter` após `lock_wiring` → falha; `add_writer` após `lock_wiring` → falha.
 
 ---
 
@@ -178,7 +178,7 @@
 | 5 | Rule por árbitro não designado | arbiter_court | `rule` | Falha |
 | 6 | Rule antes do fim da janela | arbiter_court | `rule` | Falha |
 | 7 | Fund sem auth do comprador / valor divergente | escrow_core | `fund` | Falha |
-| 8 | Bind_* após lock_wiring | escrow_core, arbiter_court | `bind_*` | Falha |
+| 8 | Bind_*/set_minter/add_writer após lock_wiring | escrow_core, arbiter_court, receipt_token, reputation | `bind_*`, `set_minter`, `add_writer` | Falha |
 | 9 | Dispute com allowlist de árbitros vazia | escrow_core | `dispute` | Falha |
 | 10 | Dupla liquidação (release → resolve) | escrow_core | `release`/`resolve` | Falha |
 | 11 | Contrato reentrante mock | escrow_core | `release` | Falha |
@@ -193,7 +193,7 @@
 | I4 | Estados terminais não transitam | Unit (state machine) |
 | I5 | `split_bps ≤ 10000` | Unit (validation) |
 | I6 | Cada deposit liquidado no máximo uma vez | Integration |
-| I7 | Fiação só muda antes de lock_wiring (escrow_core/arbiter_court) | Unit (wiring) |
+| I7 | Fiação só muda antes de lock_wiring (**todos os 4 contratos**) | Unit (wiring) |
 
 ---
 
@@ -201,7 +201,7 @@
 
 - [ ] `cargo fmt --check`
 - [ ] `cargo clippy -- -D warnings`
-- [ ] `cargo test --locked` (45 testes)
+- [ ] `cargo test --locked` (60 testes passing, 6 ignored)
 - [ ] Todos os testes da matriz de autorização negativa passam
 - [ ] Property tests das invariantes I1–I7 verdes
 - [ ] Build wasm reproduzível: `wasmHash` CI = `wasmHash` local

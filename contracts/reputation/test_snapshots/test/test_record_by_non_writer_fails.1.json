@@ -121,6 +121,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "wlocked"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "writers"
                       },
                       "val": {

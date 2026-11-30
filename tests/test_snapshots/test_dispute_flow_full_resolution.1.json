@@ -829,6 +829,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "wlocked"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "writers"
                       },
                       "val": {
@@ -971,6 +979,14 @@
                     {
                       "key": {
                         "symbol": "txenabled"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wlocked"
                       },
                       "val": {
                         "bool": false

@@ -7,7 +7,7 @@
 use soroban_sdk::{
     contractclient,
     testutils::{Address as _, Ledger, Register as _},
-    Address, BytesN, Env, String, Vec,
+    Address, BytesN, Env, String,
 };
 
 // Contract types
@@ -26,9 +26,7 @@ use reputation::ReputationClient;
 // MOCK TOKEN CONTRACT (SEP-41 compatible for testing)
 // ============================================================================
 mod mock_token {
-    use soroban_sdk::{
-        contract, contractclient, contractimpl, contracttype, Address, Env, String, Vec,
-    };
+    use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, String};
 
     #[contracttype]
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -162,6 +160,7 @@ pub trait MockTokenClientTrait {
 // ============================================================================
 
 /// Deployed contract addresses and clients
+#[allow(dead_code)]
 struct DeployedContracts {
     reputation_id: Address,
     reputation: ReputationClient<'static>,

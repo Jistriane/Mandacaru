@@ -62,7 +62,7 @@ describe('CreateDeal', () => {
     await userEvent.click(submitButton);
 
     await waitFor(() => {
-      expect(screen.getByText(/invalid seller address/i)).toBeInTheDocument();
+      expect(screen.getByText(/invalid stellar address/i)).toBeInTheDocument();
     });
   });
 

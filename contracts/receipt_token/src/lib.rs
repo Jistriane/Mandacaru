@@ -32,6 +32,9 @@ impl ReceiptTokenContract {
         env.storage()
             .instance()
             .set(&symbol_short!("txenabled"), &false);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("wlocked"), &false);
     }
 
     pub fn set_minter(env: Env, minter: Address) {
@@ -41,9 +44,27 @@ impl ReceiptTokenContract {
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+        let locked: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("wlocked"))
+            .unwrap();
+        assert!(!locked, "Wiring locked");
         env.storage()
             .instance()
             .set(&symbol_short!("minter"), &minter);
+    }
+
+    pub fn lock_wiring(env: Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("admin"))
+            .unwrap();
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&symbol_short!("wlocked"), &true);
     }
 
     fn balance_key(addr: &Address) -> (soroban_sdk::Symbol, Address) {
@@ -198,9 +219,7 @@ pub trait ReceiptTokenClientTrait {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{
-        contractclient, testutils::Address as _, testutils::Register as _, Address, Env, String,
-    };
+    use soroban_sdk::{testutils::Address as _, testutils::Register as _, Address, Env, String};
 
     #[test]
     fn test_mint_burn_balance() {
@@ -255,7 +274,7 @@ mod test {
 
     #[test]
     fn test_version() {
-        let env = Env::default();
+        let _env = Env::default();
         assert_eq!(ReceiptTokenContract::version(), 1);
     }
 }

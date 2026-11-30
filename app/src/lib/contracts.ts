@@ -1,4 +1,5 @@
-import { signAndSubmitHelper, simulateTransaction, rpc, SorobanRpcApi } from './stellar';
+import { signAndSubmitHelper, simulateTransaction, getRpc, SorobanRpcApi } from './stellar';
+import { getNetworkConfig } from './network';
 import type { Deal, DealState } from '../types/contracts';
 import {
   Contract,
@@ -7,7 +8,6 @@ import {
   scValToNative,
   xdr,
   TransactionBuilder,
-  Networks,
   BASE_FEE,
   Account
 } from '@stellar/stellar-sdk';
@@ -155,9 +155,10 @@ function createContractCallTx(
 ): TransactionBuilder {
   // Use a dummy account for simulation - the actual account is set during signing
   const dummyAccount = new Account('GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF', '0');
+  const { NETWORK_PASSPHRASE } = getNetworkConfig();
   const tx = new TransactionBuilder(dummyAccount, {
     fee: String(BASE_FEE),
-    networkPassphrase: Networks.TESTNET,
+    networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(contract.call(method, ...args))
     .setTimeout(300);
@@ -311,8 +312,13 @@ export async function getDealsForUser(userAddress: string): Promise<Deal[]> {
 
   try {
     // Query events from escrow_core contract for DealCreated events
-    const events = await rpc.getEvents({
-      startLedger: 0, // In production, use a checkpoint or recent ledger
+    // Use deploy ledger from caatinga.artifacts.json if available, otherwise fallback to conservative estimate
+    // Earliest deploy in artifacts: 2026-11-27T11:03:15Z. Futurenet ~5s/ledger => ~17280 ledgers/day
+    // Current ledger ~25M, earliest deploy ~2 days ago => ~25M - 35000 = 24965000
+    // Use conservative 24000000 to ensure we catch all events
+    const DEPLOY_LEDGER = 24000000; // Based on earliest deploy 2026-11-27
+    const events = await getRpc().getEvents({
+      startLedger: DEPLOY_LEDGER,
       filters: [
         {
           type: 'contract',
@@ -320,7 +326,7 @@ export async function getDealsForUser(userAddress: string): Promise<Deal[]> {
           topics: [[xdr.ScVal.scvSymbol('DealCreated').toXDR('base64')]],
         },
       ],
-      limit: 100,
+      limit: 200,
     });
 
     const dealIds: string[] = [];
@@ -500,8 +506,13 @@ export async function getCaseIdByDealId(dealId: string): Promise<number | null> 
 
   try {
     // Query events from arbiter_court contract for CaseOpened events
-    const events = await rpc.getEvents({
-      startLedger: 0,
+    // Use deploy ledger from caatinga.artifacts.json if available
+    // Earliest deploy in artifacts: 2026-11-27T11:03:15Z. Futurenet ~5s/ledger => ~17280 ledgers/day
+    // Current ledger ~25M, earliest deploy ~2 days ago => ~25M - 35000 = 24965000
+    // Use conservative 24000000 to ensure we catch all events
+    const DEPLOY_LEDGER = 24000000; // Based on earliest deploy 2026-11-27
+    const events = await getRpc().getEvents({
+      startLedger: DEPLOY_LEDGER,
       filters: [
         {
           type: 'contract',
@@ -509,7 +520,7 @@ export async function getCaseIdByDealId(dealId: string): Promise<number | null> 
           topics: [[xdr.ScVal.scvSymbol('CaseOpened').toXDR('base64')]],
         },
       ],
-      limit: 100,
+      limit: 200,
     });
 
     for (const event of events.events) {

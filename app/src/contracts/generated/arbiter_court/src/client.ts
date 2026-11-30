@@ -1,6 +1,5 @@
-import type {Case} from './types.js';
-import {Spec, AssembledTransaction, Client as ContractClient} from '@stellar/stellar-sdk/contract';
-import type {ClientOptions as ContractClientOptions, MethodOptions} from '@stellar/stellar-sdk/contract';
+import {Case} from './types.js';
+import {Spec, AssembledTransaction, Client as ContractClient, ClientOptions as ContractClientOptions, MethodOptions} from '@stellar/stellar-sdk/contract';
 import {Address} from '@stellar/stellar-sdk';
 import { Buffer } from 'buffer';
 
@@ -28,7 +27,7 @@ export class Client extends ContractClient {
   }
 
    static deploy<T = Client>(options: MethodOptions & Omit<ContractClientOptions, 'contractId'> & { wasmHash: Buffer | string; salt?: Buffer | Uint8Array; format?: "hex" | "base64"; address?: string; }): Promise<AssembledTransaction<T>> {
-    return ContractClient.deploy(null, options);
+    return ContractClient.deploy(options);
   }
   public readonly fromJSON = {
     rule : this.txFromJSON<void>,  version : this.txFromJSON<number>,  get_case : this.txFromJSON<Case>,  open_case : this.txFromJSON<bigint>,  initialize : this.txFromJSON<void>,  add_arbiter : this.txFromJSON<void>,  bind_escrow : this.txFromJSON<void>,  lock_wiring : this.txFromJSON<void>,  remove_arbiter : this.txFromJSON<void>,  submit_evidence : this.txFromJSON<void>

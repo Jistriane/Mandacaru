@@ -3,3 +3,29 @@ PLAN_COMPLETION.md
 modo-arquiteto-v5-unico.md
 Links do projeto Mandacaru.md
 ARCHITECTURE MANDACARU.md
+
+# Build artifacts
+target/
+
+# Test snapshots (proptest generates many)
+tests/test_snapshots/prop_*
+
+# Node
+node_modules/
+dist/
+build/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

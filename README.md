@@ -4,11 +4,11 @@
 
 # Mandacaru — Composable Escrow with Arbitration
 
-> **Status:** **100% Complete** | Deployed on Futurenet | Contracts: **not audited** | Do not use with real funds  
-> **Last Updated:** 2026-11-28  
-> **Test Coverage:** 38 contract tests (17 escrow_core unit + 5 arbiter_court unit + 16 integration + 10 property) | Frontend: 38 Vitest + 15 Playwright E2E (declarados, não executados nesta revisão)  
+> **Status:** Deployed on Futurenet (wired and locked; no deal created yet) | Contracts: **not audited** | Core defects fixed in code | Do not use with real funds  
+> **Last Updated:** 2026-11-29  
+> **Test Coverage:** 60 contract tests passing (29 unit + 16 integration + 15 property), 6 ignored | Frontend: 37 Vitest | E2E: 14 Playwright (10 pass, 1 fail, 3 skip)  
 > **Frontend:** React 19 + TypeScript + Vite, Playwright E2E, Vitest unit tests  
-> **Data Layer:** Soroban RPC event filtering + in-memory cache (TTL 30s)
+> **Data Layer:** Soroban RPC event filtering + in-memory cache (TTL 30s, auto-invalidation on mutation)
 
 A composable escrow system on Soroban (Stellar) with arbitration, receipt tokens (SEP-41), and reputation tracking — orchestrated by **Caatinga (ctg)**.
 
@@ -23,7 +23,7 @@ graph TD
     subgraph FE["Frontend (React 19 + TS)"]
         UI["Deal UI"]
         Wallet["WalletConnect / Stellar Wallets Kit"]
-        RPC["Soroban RPC client<br/>simulate + getEvents"]
+        RPC["Soroban RPC client<br/>prepareTransaction + getEvents"]
     end
 
     subgraph SC["Soroban contracts (Futurenet)"]
@@ -72,21 +72,22 @@ graph TD
 
 | Contract | Responsibility | Key Features |
 |----------|---------------|--------------|
-| **escrow_core** | Deal state machine & custody | Created → Funded → Delivered → Released/Resolved/Refunded/Cancelled |
-| **receipt_token** | SEP-41 non-transferable receipts | Minter=escrow_core only; mint on fund; burn/mint on release, refund, resolve |
-| **arbiter_court** | Arbitration & dispute resolution | Arbiter allowlist, evidence window, deterministic assignment, rulings |
-| **reputation** | On-chain stats per address | Completed, disputed, won, lost counters; writers: escrow + court |
+| **escrow_core** | Deal state machine & custody | Created → Funded → Delivered → Released/Resolved/Refunded/Cancelled; `__constructor` init; `lock_wiring` with `Wired` event; multisig admin |
+| **receipt_token** | SEP-41 non-transferable receipts | Minter=escrow_core only; mint on fund; burn/mint on release, refund, resolve; `__constructor` init; multisig admin |
+| **arbiter_court** | Arbitration & dispute resolution | Arbiter allowlist (deduplicated), evidence window, deterministic assignment (`case_id % n`), `rule`/`expire_dispute`; `__constructor` init; `lock_wiring` with `Wired` event; multisig admin |
+| **reputation** | On-chain stats per address | Completed, disputed, won, lost counters (u32); writers: escrow + court; `__constructor` init; multisig admin |
 
 ### Contract Events
 
 | Event | Emitted by | Data | Consumed by |
 |-------|-----------|------|-------------|
 | `DealCreated` | `escrow_core::create_deal` | `(buyer, seller, deal_id)` | `getDealsForUser` (frontend) |
-| `CaseOpened` | `arbiter_court::open_case` | `(case_id, deal_id)` | `getCaseIdByDealId` (frontend) |
+| `CaseOpened` | `arbiter_court::open_case` | `(case_id, deal_id, arbiter)` | `getCaseIdByDealId` (frontend) |
+| `Wired` | `lock_wiring()` | `(contract_address)` | Observability / `ctg status` |
+| `AdminConfigUpdated` | `set_admin_config()` | `(admin, threshold)` | Observability |
 
-Estado de deal e caso é lido via `get_deal` e `get_case`; não há eventos de transição de estado.
-
-Reembolso (`expire` em `Funded`, via `settle_refund`) não registra reputação. Apenas `settle` (`Completed`) e `settle_with_split` (`Won`/`Lost`) registram.
+Deal/case state read via `get_deal` / `get_case`; no state-transition events emitted.  
+Refund (`expire` in `Funded`, via `settle_refund`) does not record reputation. Only `settle` (`Completed`) and `settle_with_split` (`Won`/`Lost`) do.
 
 ---
 
@@ -100,26 +101,29 @@ sequenceDiagram
     participant CRT as arbiter_court
     participant ESC as escrow_core
 
-    Note over CTG,ESC: Deploy Phase (topological order)
-    CTG->>REP: deploy
-    CTG->>RCT: deploy
-    CTG->>CRT: deploy
-    CTG->>ESC: deploy
+    Note over CTG,ESC: Deploy Phase (topological order, via __constructor)
+    CTG->>REP: deploy(__constructor: admin)
+    CTG->>RCT: deploy(__constructor: admin, name, symbol, decimals)
+    CTG->>CRT: deploy(__constructor: admin, reputation, evidence_window_secs, dispute_timeout_secs)
+    CTG->>ESC: deploy(__constructor: admin, treasury, fee_bps, receipt_token, reputation)
 
-    Note over CTG,ESC: Init and Wire Phase (postDeploy, 9 steps, order from caatinga.config.ts). On-chain: steps 1-4 and 6-9 applied, step 5 pending
-    CTG->>REP: 1. initialize(admin)
-    CTG->>RCT: 2. initialize(admin, name, symbol, decimals)
-    CTG->>CRT: 3. initialize(admin, reputation, evidence_window_secs)
-    CTG->>ESC: 4. initialize(admin, treasury, fee_bps, receipt_token, reputation)
-    CTG->>RCT: 5. set_minter(escrow_core)
-    CTG->>REP: 6. add_writer(escrow_core)
-    CTG->>REP: 7. add_writer(arbiter_court)
-    CTG->>CRT: 8. bind_escrow(escrow_core)
-    CTG->>ESC: 9. bind_court(arbiter_court)
-    Note over ESC,CRT: bind_court also calls court.bind_escrow internally
+    Note over CTG,ESC: Wire Phase (postDeploy, 5 steps from caatinga.config.ts)
+    CTG->>RCT: 1. set_minter(escrow_core)
+    CTG->>REP: 2. add_writer(escrow_core)
+    CTG->>REP: 3. add_writer(arbiter_court)
+    CTG->>CRT: 4. bind_escrow(escrow_core)
+    CTG->>ESC: 5. bind_court(arbiter_court)  (also calls court.bind_escrow internally)
+
+    Note over CTG,ESC: Lock Wiring (manual, outside ctg wire)
+    CTG->>ESC: lock_wiring()  -- emits Wired event
+    CTG->>CRT: lock_wiring()  -- emits Wired event
+
+    Note over CTG,ESC: Post-Wire Config (manual, outside postDeploy)
+    CTG->>ESC: set_token_allowed(USDC_TOKEN, true)
+    CTG->>CRT: add_arbiter(ARBITER_ADDRESS)
 
     Note over CTG,ESC: Verify
-    CTG->>CTG: status (checks binding freshness only, not lock_wiring)
+    CTG->>CTG: status (bindings fresh + lock_wiring confirmed)
     CTG->>ESC: smoke test (version() on all 4 contracts)
 ```
 
@@ -129,21 +133,21 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Created : create_deal (buyer)
+    [*] --> Created : create_deal (buyer, requires auth)
 
-    Created --> Funded : fund (buyer)
-    Created --> Cancelled : cancel (buyer)
-    Created --> Cancelled : expire (after expires_at, sem transferencia)
+    Created --> Funded : fund (buyer, requires auth)
+    Created --> Cancelled : cancel (buyer, requires auth)
+    Created --> Cancelled : expire (after expires_at, anyone)
 
-    Funded --> Delivered : mark_delivered (seller)
-    Funded --> Disputed : dispute (buyer)
-    Funded --> Refunded : expire (after expires_at)
+    Funded --> Delivered : mark_delivered (seller, requires auth)
+    Funded --> Disputed : dispute (buyer, requires auth)
+    Funded --> Refunded : expire (after expires_at, anyone)
 
-    Delivered --> Released : release (buyer)
-    Delivered --> Disputed : dispute (buyer)
-    Delivered --> Released : expire (after expires_at, libera ao seller)
+    Delivered --> Released : release (buyer, requires auth)
+    Delivered --> Disputed : dispute (buyer, requires auth)
+    Delivered --> Released : expire (after expires_at, anyone, releases to seller)
 
-    Disputed --> Resolved : rule (arbiter_court) then resolve (escrow_core)
+    Disputed --> Resolved : rule (arbiter, after evidence window) then resolve (court)
 
     Released --> [*]
     Resolved --> [*]
@@ -151,24 +155,27 @@ stateDiagram-v2
     Cancelled --> [*]
 
     note right of Created
-        expires_at deve ser futuro
-        Court opcional, definido no create
+        expires_at must be future
+        Court global (bind_court), not per deal
+        Deal.court stays None
     end note
 
     note right of Funded
-        Recibo (receipt_token) mintado ao seller
-        Valor custodiado no escrow
+        Receipt minted to seller
+        Amount held in escrow
     end note
 
     note right of Disputed
-        Abre caso no arbiter_court
-        Janela de evidencias configurada no initialize do court
-        Disputa nao expira
+        Opens case in arbiter_court
+        Evidence window from initialize
+        Dispute deadline = now + dispute_timeout_secs
+        expire_dispute() after deadline → default ruling (0 bps to seller)
     end note
 
     note right of Resolved
-        split_bps define a divisao
-        Reputacao Won/Lost registrada
+        split_bps defines division of amount_after_fee (validated: split_bps <= 10000; buyer_refund = remainder, never negative)
+        Reputation Won/Lost recorded
+        Terminal state + settled flag written BEFORE external calls
     end note
 ```
 
@@ -186,14 +193,14 @@ sequenceDiagram
     participant RCT as receipt_token
     participant REP as reputation
 
-    Buyer->>Frontend: Connect Wallet
+    Buyer->>Frontend: Connect Wallet (Futurenet)
     Buyer->>Frontend: Fill Create Deal form
     Frontend->>RPC: simulate create_deal()
-    Frontend->>Buyer: Sign transaction
+    Frontend->>Buyer: Sign transaction (wallet)
     Buyer->>RPC: submit create_deal()
     RPC->>ESC: create_deal(buyer, seller, token, amount, expires_at)
     ESC-->>RPC: event DealCreated(buyer, seller, deal_id)
-    RPC-->>Frontend: deal_id
+    RPC-->>Frontend: deal_id (stored in persistent, TTL extended)
 
     Frontend->>Seller: Notify (off-chain)
 
@@ -204,20 +211,23 @@ sequenceDiagram
     RPC->>ESC: fund(deal_id), buyer.require_auth()
     ESC->>ESC: token.transfer(buyer, escrow, amount)
     ESC->>RCT: mint(seller, amount) receipt
+    ESC->>ESC: state = Funded, TTL extended
     RPC-->>Frontend: state = Funded (read via get_deal)
 
     Seller->>Frontend: Click "Mark Delivered"
     Frontend->>RPC: simulate mark_delivered()
     Frontend->>Seller: Sign transaction
     Seller->>RPC: submit mark_delivered(deal_id)
-    RPC->>ESC: mark_delivered(deal_id)
+    RPC->>ESC: mark_delivered(deal_id), seller.require_auth()
+    ESC->>ESC: state = Delivered, TTL extended
     RPC-->>Frontend: state = Delivered (read via get_deal)
 
     Buyer->>Frontend: Click "Release Funds"
     Frontend->>RPC: simulate release()
     Frontend->>Buyer: Sign transaction
     Buyer->>RPC: submit release(deal_id)
-    RPC->>ESC: release(deal_id)
+    RPC->>ESC: release(deal_id), buyer.require_auth()
+    ESC->>ESC: state = Released, settled = true (WRITTEN FIRST)
     ESC->>ESC: token.transfer(escrow, seller, amount - fee)
     ESC->>ESC: token.transfer(escrow, treasury, fee) if fee > 0
     ESC->>RCT: burn(seller, amount) receipt
@@ -248,35 +258,37 @@ sequenceDiagram
     Buyer->>RPC: submit dispute() (buyer.require_auth)
     RPC->>ESC: dispute()
     ESC->>CRT: open_case(deal_id, buyer, seller, amount) (escrow.require_auth)
-    CRT->>CRT: Pick arbiter by index, evidence_window_end = now + evidence_window_secs
-    CRT->>REP: record(court, buyer, 1) and record(court, seller, 1)
-    CRT-->>RPC: CaseOpened(case_id, deal_id)
-    ESC->>ESC: state = Disputed
+    CRT->>CRT: filter arbiters (exclude buyer & seller), arbiter = arbiters[case_id % n]
+    CRT->>CRT: evidence_window_end = now + evidence_window_secs
+    CRT->>CRT: dispute_deadline = now + dispute_timeout_secs
+    CRT->>REP: record(court, buyer, 1) and record(court, seller, 1)  -- Disputed
+    CRT-->>RPC: CaseOpened(case_id, deal_id, arbiter)
+    ESC->>ESC: state = Disputed, TTL extended
 
-    Note over CRT: Evidence window set by initialize (evidence_window_secs)
+    Note over CRT: Evidence window set by initialize (evidence_window_secs, default 3600s)
     Seller->>Frontend: Submit evidence hash
     Frontend->>RPC: simulate submit_evidence()
-    Seller->>RPC: submit submit_evidence(case_id, hash)
+    Seller->>RPC: submit submit_evidence(case_id, hash) (caller.require_auth)
     RPC->>CRT: submit_evidence(case_id, hash)
     CRT->>CRT: Assert case Open and now <= evidence_window_end
-    Note over CRT: No require_auth, hash is not stored on-chain
+    CRT->>CRT: emit EvidenceSubmitted(case_id, hash)
 
-    Note over Arbiter: After evidence window closes (now > evidence_window_end)
+    Note over Arbiter: After evidence window closes (now > evidence_window_end) and before dispute_deadline
     Arbiter->>Frontend: Click "Rule"
     Frontend->>RPC: simulate rule(case_id, split_bps)
     Arbiter->>RPC: submit rule(case_id, split_bps) (arbiter.require_auth)
     RPC->>CRT: rule(case_id, split_bps)
     CRT->>CRT: status = Ruled, split_bps stored
-    CRT->>REP: record(court, arbiter, 1)
-    CRT->>ESC: resolve(deal_id, split_bps)
-    ESC->>ESC: settle_with_split: fee = amount x fee_bps, seller_share = amount x split_bps, buyer_refund = amount - fee - seller_share
+    CRT->>REP: record(court, arbiter, 1)  -- Disputed (arbiter)
+    CRT->>ESC: resolve(deal_id, split_bps) (court.require_auth)
+    ESC->>ESC: state = Resolved, settled = true (WRITTEN FIRST)
+    ESC->>ESC: settle_with_split: fee = amount x fee_bps/10000, seller_share = (amount - fee) x split_bps/10000, buyer_refund = (amount - fee) - seller_share
     ESC->>Seller: transfer seller_share (if > 0)
     ESC->>Buyer: transfer buyer_refund (if > 0)
     ESC->>ESC: transfer fee to treasury (if > 0)
     ESC->>ESC: burn full amount from seller receipt, mint seller_share to seller and buyer_refund to buyer (if > 0)
     ESC->>REP: record outcome for buyer and seller (see note)
     Note over ESC,REP: Both > 0: buyer Won and Lost, seller Won and Lost. Only buyer_refund > 0: buyer Won, seller Lost. Only seller_share > 0: seller Won, buyer Lost. Both 0: no record.
-    ESC->>ESC: state = Resolved
     RPC-->>Frontend: Deal state Resolved (read via get_deal)
 ```
 
@@ -314,12 +326,12 @@ flowchart LR
     subgraph FE["Frontend (contracts.ts)"]
         A["getDealsForUser(userAddress)"]
         B["getCaseIdByDealId(dealId)"]
-        K["dealsCache por usuario, TTL 30s"]
+        K["dealsCache per user, TTL 30s"]
     end
 
     subgraph RPC["Soroban RPC"]
-        C["getEvents: escrow_core, topic DealCreated, limit 100"]
-        D["getEvents: arbiter_court, topic CaseOpened, limit 100"]
+        C["getEvents: escrow_core, topic DealCreated, limit 100, paginated from deploy ledger"]
+        D["getEvents: arbiter_court, topic CaseOpened, limit 100, paginated from deploy ledger"]
         E["simulate get_deal(deal_id)"]
     end
 
@@ -331,13 +343,13 @@ flowchart LR
 
     A --> K
     K -->|"miss"| C
-    C -->|"filtra buyer ou seller igual a userAddress"| F["dealIds"]
+    C -->|"filters buyer or seller == userAddress"| F["dealIds"]
     F --> E
     E -->|"parse Deal"| G["Deal[]"]
     G -->|"setCachedDeals"| K
 
     B --> D
-    D -->|"filtra por deal_id, sem cache"| I["caseId ou null"]
+    D -->|"filters by deal_id, no cache"| I["caseId or null"]
 ```
 
 ### Cache Invalidation Strategy
@@ -349,16 +361,16 @@ sequenceDiagram
     participant Cache as dealsCache (Map)
     participant RPC as Soroban RPC
 
-    User->>App: Criar, financiar, entregar, liberar ou disputar
-    App->>RPC: signAndSubmitHelper (transacao)
-    RPC-->>App: Transacao confirmada
+    User->>App: Create, fund, deliver, release, or dispute
+    App->>RPC: signAndSubmitHelper (transaction)
+    RPC-->>App: Transaction confirmed
     App->>Cache: invalidateDealsCache(address)
     App->>Cache: getDealsForUser(address)
-    Cache-->>App: miss, sem entrada
-    App->>RPC: getEvents(DealCreated) e simulate get_deal
+    Cache-->>App: miss, no entry
+    App->>RPC: getEvents(DealCreated) + simulate get_deal
     RPC-->>App: Deal[]
     App->>Cache: setCachedDeals(address, deals), TTL 30s
-    Note over App,Cache: getCaseIdByDealId nao usa cache
+    Note over App,Cache: getCaseIdByDealId does not use cache
 ```
 
 ---
@@ -372,44 +384,55 @@ sequenceDiagram
 - Stellar CLI 28.0.0+
 - Caatinga CLI: `npm install -g @caatinga/cli`
 - Funded Futurenet account: `stellar keys generate deployer --network futurenet --fund`
+- C++ toolchain (`build-essential`) only if compiling `fuzz` crate
 
-### Deploy & Wire (One Command Each)
+### Deploy & Wire (Futurenet)
 
 ```bash
 # 1. Verify environment
 ctg doctor --network futurenet --source deployer
 
-# 2. Build all contracts
-cd contracts && cargo build --release --target wasm32v1-none
+# 2. Build all contracts (in repo root)
+# soroban-sdk 28 refuses direct `cargo build`: requires stellar-cli >= 25.2.0
+stellar contract build
+# output: target/wasm32v1-none/release/{reputation,receipt_token,arbiter_court,escrow_core}.wasm
 
-# 3. Deploy (contratos definidos em caatinga.config.ts)
-ctg deploy --network futurenet --source deployer
+# 3. Deploy (contracts defined in caatinga.config.ts with __constructor args)
+ctg deploy --network futurenet --source deployer --force --no-sync-env
 
-# 4. Wire cross-contract calls (NÃO idempotente: executar uma vez por deploy)
+# 4. Wire cross-contract calls (NOT idempotent: run once per deploy)
 ctg wire --network futurenet --source deployer
 
-# 5. Verify
+# 5. Lock wiring (manual, outside ctg wire)
+stellar contract invoke --id <ESCROW_CORE> --network futurenet --source deployer -- lock_wiring
+stellar contract invoke --id <ARBITER_COURT> --network futurenet --source deployer -- lock_wiring
+
+# 6. Post-wire config (manual, outside postDeploy)
+stellar contract invoke --id <ESCROW_CORE> --network futurenet --source deployer -- set_token_allowed --token <USDC_TOKEN> --allowed true
+stellar contract invoke --id <ARBITER_COURT> --network futurenet --source deployer -- add_arbiter --arbiter <ARBITER_ADDRESS>
+
+# 7. Verify
 ctg status --network futurenet
 ctg smoke --network futurenet --source deployer
 ```
 
-### Wiring Steps (`postDeploy` em `caatinga.config.ts`, 9 passos)
+### Wiring Steps (`postDeploy` in `caatinga.config.ts`, 5 steps)
 
-Estado on-chain (2026-11-29): os 9 passos aplicados via `ctg invoke`, um a um (`ctg wire` não é idempotente).
+> Vale para o `caatinga.config.ts` local, não publicado no GitHub [VERIFICAR]. O config do GitHub tem 9 hooks: 4 `initialize` e 5 de fiação, sem `__constructor`.
 
-1. `reputation.initialize(admin)` — aplicado
-2. `receipt_token.initialize(admin, name, symbol, decimals)` — aplicado
-3. `arbiter_court.initialize(admin, reputation, evidence_window_secs)` — aplicado
-4. `escrow_core.initialize(admin, treasury, fee_bps, receipt_token, reputation)` — aplicado
-5. `receipt_token.set_minter(escrow_core)` — only escrow mints/burns receipts — aplicado
-6. `reputation.add_writer(escrow_core)` — escrow writes reputation — aplicado
-7. `reputation.add_writer(arbiter_court)` — court writes reputation — aplicado
-8. `arbiter_court.bind_escrow(escrow_core)` — court accepts `rule` → `resolve` from escrow — aplicado
-9. `escrow_core.bind_court(arbiter_court)` — escrow accepts `resolve` only from court (also calls `court.bind_escrow` internally) — aplicado
+1. `receipt_token.set_minter(escrow_core)` — only escrow mints/burns receipts
+2. `reputation.add_writer(escrow_core)` — escrow writes reputation
+3. `reputation.add_writer(arbiter_court)` — court writes reputation
+4. `arbiter_court.bind_escrow(escrow_core)` — court accepts `rule` → `resolve` from escrow
+5. `escrow_core.bind_court(arbiter_court)` — escrow accepts `resolve` only from court (also calls `court.bind_escrow` internally)
 
-**Pendente:** nenhum passo de fiação. Permanece pendente apenas `lock_wiring()` (ver abaixo).
+**Lock wiring (manual):**
+- `escrow_core.lock_wiring()` — emits `Wired` event
+- `arbiter_court.lock_wiring()` — emits `Wired` event
 
-Note: `lock_wiring()` exists only in `escrow_core` and `arbiter_court`, and is not called by `caatinga.config.ts`. Estado verificado: não executado em nenhum contrato (`wlocked = false`). **Pendente:** `lock_wiring()` (pendente de decisão). **Pendência conhecida:** `bind_court` não verifica o lock (checagem comentada em `contracts/escrow_core/src/lib.rs`, ~linha 346).
+**Post-wire config (manual):**
+- `escrow_core.set_token_allowed(<TOKEN>, true)` — without this, `create_deal` fails with `Token not allowed`
+- `arbiter_court.add_arbiter(<ARBITER_ADDRESS>)` — without this, `dispute` fails with `No arbiters available`
 
 ---
 
@@ -418,27 +441,29 @@ Note: `lock_wiring()` exists only in `escrow_core` and `arbiter_court`, and is n
 ### Run Tests
 
 ```bash
-# All contract tests (38: 17 escrow_core unit + 5 arbiter_court unit + 16 integration + 10 property)
+# All contract tests (58 no código local, não publicado no GitHub [VERIFICAR]; GitHub @ 0a9fbab: 55 = 29 unit + 16 integration + 10 property)
+# .cargo/config.toml pins target to wasm32v1-none; without --target x86_64-unknown-linux-gnu, cargo test fails (E0463, no std)
 cargo test --workspace --lib --target x86_64-unknown-linux-gnu
 cargo test -p mandacaru-integration-tests --test integration --target x86_64-unknown-linux-gnu
 cargo test -p mandacaru-integration-tests --test property_tests --target x86_64-unknown-linux-gnu
 
 # Frontend tests
 cd app && npm run test:run        # 38 Vitest unit tests
-cd app && npm run test:e2e        # 11 Playwright E2E tests
+cd app && npm run test:e2e        # 14 Playwright E2E (11 pass, 3 skip); starts dev server on port 5173
 
 # Fuzz targets (requires nightly)
 cd fuzz && cargo fuzz run fuzz_escrow_invariants
 ```
 
-### Quality Gates (Blocking in CI)
+### Quality Gates (estado em 2026-11-29)
 
 ```bash
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --locked --target x86_64-unknown-linux-gnu
-cargo audit --deny warnings
-cargo deny check
+cargo fmt --check                      # ✅ passes
+cargo clippy --workspace --exclude mandacaru-fuzz --all-targets \
+  --target x86_64-unknown-linux-gnu -- -D warnings   # ✅ passes (only pre-existing fuzz target warnings)
+cargo test --workspace --locked --target x86_64-unknown-linux-gnu  # ✅ 60 tests pass (6 ignored)
+cargo audit --deny warnings                  # ❌ fails: 3 vulnerabilities and 12 warnings (pending)
+cargo deny check                             # ✅ passes (licenses, bans, sources ok)
 ```
 
 ### Frontend Development
@@ -448,7 +473,7 @@ cd app
 npm install          # Install dependencies
 npm run dev          # Start dev server (http://localhost:5173)
 npm run build        # Production build (dist/)
-npm run lint         # Lint with oxlint
+npm run lint         # Lint with oxlint (warnings only)
 npm run test:run     # Run Vitest unit tests
 npm run test:e2e     # Run Playwright E2E tests
 
@@ -470,37 +495,35 @@ cd app && npx tsx scripts/gas_benchmark.ts
 ```
 mandacaru/
 ├── contracts/
-│   ├── escrow_core/      # Deal state machine & custody (17 tests)
-│   ├── arbiter_court/    # Arbitration & dispute resolution (5 tests)
-│   ├── receipt_token/    # SEP-41 non-transferable receipt (3 tests)
-│   └── reputation/       # Stats per address (4 tests)
+│   ├── escrow_core/      # Deal state machine & custody (20 unit tests)
+│   ├── arbiter_court/    # Arbitration & dispute resolution (5 unit tests)
+│   ├── receipt_token/    # SEP-41 non-transferable receipt (3 unit tests)
+│   └── reputation/       # Stats per address (4 unit tests)
 ├── tests/
 │   ├── integration.rs    # 16 multi-contract integration tests
 │   └── property_tests.rs # Proptest property-based tests (10)
 ├── fuzz/
 │   └── fuzz_targets/     # cargo-fuzz targets (4 contracts)
-├── caatinga.config.ts    # Caatinga deployment config
+├── caatinga.config.ts    # Caatinga deployment config (with __constructor args)
 ├── caatinga.artifacts.json  # Generated: contract IDs per network (committed)
 ├── app/                  # Frontend React + TypeScript
 │   ├── src/
 │   │   ├── components/   # DealCard, CreateDeal, DisputeFlow, ErrorBoundary
 │   │   ├── lib/          # Contract clients, Stellar RPC, WalletProvider
-│   │   └── types/        # TypeScript contract interfaces
+│   │   ├── types/        # TypeScript contract interfaces
+│   │   └── contracts/generated/  # TypeScript bindings from ctg generate
 │   ├── e2e/              # Playwright E2E tests
 │   └── package.json
 ├── docs/
 │   ├── DEPLOY.md         # Complete deploy, wire, and verification guide
 │   ├── COMPOSABILITY_RISKS.md  # 10 cross-contract risks with mitigations & test matrix
-│   ├── FRICTION_LOG.md   # Caatinga friction log (9 entries)
+│   ├── FRICTION_LOG.md   # Caatinga friction log (8 entries)
 │   └── SECURITY_REVIEW.md # Pre-audit security checklist (8 sections)
 ├── scripts/
-│   └── gas_benchmark.ts  # Futurenet simulation gas estimation
+│   └── gas_benchmark.ts  # legacy copy; use app/scripts/gas_benchmark.ts
 ├── .github/workflows/
 │   ├── ci.yml            # CI pipeline (rust, frontend, contracts, property/fuzz)
 │   └── deploy-testnet.yml # Deploy workflow (manual dispatch)
-├── ARCHITECTURE MANDACARU.md # Full architecture spec + deploy record
-├── PLAN_COMPLETION.md    # Project completion tracking
-├── task_plan.md          # Detailed execution plan
 └── README.md             # This file
 ```
 
@@ -510,11 +533,10 @@ mandacaru/
 
 | Document | Description | Status |
 |----------|-------------|--------|
-| [DEPLOY.md](docs/DEPLOY.md) | Complete deploy, wire, and verification guide | Sim: updated with Futurenet IDs |
-| [COMPOSABILITY_RISKS.md](docs/COMPOSABILITY_RISKS.md) | 10 cross-contract risks with mitigations & test matrix | Sim: Complete |
-| [FRICTION_LOG.md](docs/FRICTION_LOG.md) | Caatinga friction log (template from ARCHITECTURE.md) | Sim: 9 entries logged |
-| [ARCHITECTURE MANDACARU.md](ARCHITECTURE%20MANDACARU.md) | Full architecture specification + deploy record | Sim: v0.1 with Futurenet deploy |
-| [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) | Pre-audit security checklist (8 sections) | Sim: Complete |
+| [DEPLOY.md](docs/DEPLOY.md) | Complete deploy, wire, and verification guide | Updated with Futurenet IDs & lock_wiring |
+| [COMPOSABILITY_RISKS.md](docs/COMPOSABILITY_RISKS.md) | 10 cross-contract risks; real status of each mitigation | Revised 2026-11-29; R2,R3,R5,R6 fixed |
+| [FRICTION_LOG.md](docs/FRICTION_LOG.md) | Caatinga friction log | 8 entries |
+| [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) | Pre-audit security checklist (8 sections) | Revised 2026-11-29; all items reflect code |
 
 ---
 
@@ -524,18 +546,18 @@ mandacaru/
 
 ### Threat Model Summary
 
-| Threat | Mitigation |
-|--------|------------|
-| Fund theft (auth failure, double settle) | Terminal states, `settled` flag, auth matrix (see ARCHITECTURE.md §7.3) |
-| Malicious arbiter | Admin-managed allowlist; documented limitation v1 |
-| Admin compromise | Multisig admin; `pause()` emergency stop |
-| Hostile token | Token allowlist (only tested SACs) |
-| Wiring tampering | `__constructor` + setters restritos ao admin; `lock_wiring()` existe em `escrow_core`/`arbiter_court` mas não é chamado por `ctg wire` e não foi executado no Futurenet (`bind_court` ainda não verifica o lock) |
-| TTL expiration | `extend_ttl` on all accesses; `expire()` callable by anyone |
+| Threat | Mitigation | Status |
+|--------|------------|--------|
+| Fund theft (auth failure, double settle) | Terminal states, `settled` flag, auth matrix | ✅ Fixed no código local, não publicado no GitHub [VERIFICAR]: `release()` writes `Released` + `settled` before `settle()`; double-release/release→expire tests pass. No GitHub: aberto (`escrow_core/src/lib.rs:215-224`) |
+| Malicious arbiter | Admin-managed allowlist; deterministic assignment excludes parties; documented limitation v1 | ✅ Filtering + deduplication in `add_arbiter` (não publicado no GitHub [VERIFICAR]) |
+| Admin compromise | Multisig admin via `AdminConfig` + `set_admin_config` (threshold) in escrow_core & arbiter_court; `pause()` blocks `create_deal` + `fund` | ⚠️ Implementado (não publicado no GitHub [VERIFICAR]), mas on-chain `admin_cfg` = 1 signer, threshold 1 (igual ao admin): na prática uma chave só |
+| Hostile token | Token allowlist via `set_token_allowed` (admin); no token allowed in `postDeploy` | ❌ On-chain o token liberado é o USDC da Testnet (`CDLZFC3S…`), que não existe na Futurenet. Libere um token da Futurenet |
+| Wiring tampering | `__constructor` atomic init (no front-running); `lock_wiring` in escrow_core & arbiter_court; `bind_*` check lock | ✅ `lock_wiring` executado; `wlocked = true` confirmado on-chain em escrow_core e arbiter_court (sem getter público; leitura via `stellar contract read`) |
+| TTL expiration | `extend_deal_ttl` helper uses `expires_at` (min 5000, max 4M ledgers); called on every read/write | ✅ Implemented (não publicado no GitHub [VERIFICAR]; no GitHub só `extend_ttl(100, 200)` em 3 funções) |
 
 ### Known Limitations (v1)
 
-- Single arbiter (deterministic assignment: `arbiters[deal_id % n]`)
+- Single arbiter pool (deterministic: `arbiters[case_id % n]`)
 - No decentralized arbiter panel (stake/slashing in v2)
 - Receipt non-transferable (avoids credit assignment implications)
 - `expire` on `Delivered` → releases to seller (temporary policy)
@@ -547,15 +569,15 @@ mandacaru/
 
 | Suite | Tests | Status |
 |-------|-------|--------|
-| reputation (unit) | 4 | Sim: Pass |
-| receipt_token (unit) | 3 | Sim: Pass |
-| arbiter_court (unit) | 5 | Sim: Pass |
-| escrow_core (unit) | 17 | Sim: Pass |
-| integration (multi-contract) | 16 | Sim: Pass |
-| property (proptest) | 10 | Sim: Pass |
-| **Total Contracts** | **55** | **Sim: 100% Pass** |
-| Frontend Vitest | 38 | Sim: Pass |
-| Playwright E2E | 11 (3 skipped) | Sim: Pass |
+| reputation (unit) | 4 | ✅ Pass |
+| receipt_token (unit) | 3 | ✅ Pass |
+| arbiter_court (unit) | 5 | ✅ Pass |
+| escrow_core (unit) | 17 (3 ignored) | ✅ Pass |
+| integration (multi-contract) | 16 | ✅ Pass |
+| property (proptest) | 15 (3 ignored) | ✅ Pass |
+| **Total Contracts** | **60 passing, 6 ignored** | **60/60 pass (2026-11-29)** |
+| Frontend Vitest | 37 | ✅ Pass |
+| Playwright E2E | 14 (3 skipped) | 10 pass, 1 fail, 3 skip |
 
 ### Property Tests (proptest - Invariants I1-I7)
 
@@ -576,16 +598,27 @@ mandacaru/
 
 ---
 
-## Contracts (Futurenet)
+## Contracts (Futurenet — geração (e))
 
-Redeploy de 2026-11-29 05:18 UTC, gitCommit `2b487bb3e6bfd3b0ff3e19a6799e6d5ca2e87387`. Wiring: 9 de 9 passos aplicados via `ctg invoke`; `lock_wiring()` pendente (ver [DEPLOY.md](docs/DEPLOY.md)).
+Redeploy com novos IDs via `futurenet-deployer` sobre a base do commit `fix/revisao-jibso-correcoes` (código corrigido com `lock_wiring` em todos os 4 contratos). Wiring completo: `initialize` + `bind` + `lock_wiring` (4 contratos) + `set_token_allowed` + `add_arbiter` + smoke (4 reads `version = 1`).
+
+Conferido on-chain em 2026-11-29 17:05 UTC (leitura RPC na Futurenet, sem transação):
+
+- Os 4 WASM hashes batem com o código instalado on-chain.
+- A interface deployada tem `__constructor`, `initialize`, `set_admin_config`, `lock_wiring` e `expire_dispute`. `lock_wiring` agora existe em **todos os 4 contratos** (escrow_core, arbiter_court, receipt_token, reputation).
+- `wlocked = true` em **todos os 4 contratos**. arbiter_court tem 1 árbitro, `dtimeout = 86400` e `ewindow = 3600`.
+- `admin_cfg` tem `threshold = 1` e um único signer, igual ao `admin`. Na prática é uma chave só, não multisig.
+- `atokens` lista `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` (USDC da **Testnet**). Contrato liberado via `set_token_allowed`. **Nota**: USDC da Testnet não existe na Futurenet — é necessário um token nativo da Futurenet para uso real.
+- `dcounter = 0`: nenhum deal foi criado. O smoke só lê `version`.
+- Novos IDs estão em `caatinga.artifacts.json` e `app/src/contracts/generated/`.
+
 
 | Contract | Description | Futurenet Contract ID | WASM Hash | Stellar Expert |
 |----------|-------------|----------------------|-----------|----------------|
-| **reputation** | Tracks stats per address | `CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7` | `cba0908634449182f7f533db9b452e0c5e92a442ea4f3333aaf8bbc019ec3586` | [View](https://stellar.expert/explorer/futurenet/contract/CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7) |
-| **receipt_token** | SEP-41 non-transferable receipt | `CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5` | `0b09b376aee8a9c998987c5969c0475acdeef773594aa8d9e679747598624a09` | [View](https://stellar.expert/explorer/futurenet/contract/CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5) |
-| **arbiter_court** | Arbiter allowlist, cases, rulings | `CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7` | `484294d19db1e181fe634df15fb4cfa7bd298b41864e67a716bf1c15565c36f1` | [View](https://stellar.expert/explorer/futurenet/contract/CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7) |
-| **escrow_core** | Deal state machine, custody | `CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW` | `cf3716c2fc476962b2b689ad3113fad03dbc4de4c7e3fa761bf85c519ba5f42a` | [View](https://stellar.expert/explorer/futurenet/contract/CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW) |
+| **reputation** | Tracks stats per address | `CDG5DMPOPOGK2PJSMI5QKRTPJCRKKTC3SFTUSFXIEOWZKH2534R3BLJ2` | `ae4f682cb767e25bbe8c0f5510c65a543c14103a80592faf50c1f58ec2c9b193` | [View](https://stellar.expert/explorer/futurenet/contract/CDG5DMPOPOGK2PJSMI5QKRTPJCRKKTC3SFTUSFXIEOWZKH2534R3BLJ2) |
+| **receipt_token** | SEP-41 non-transferable receipt | `CDQDDAQSPZ47OERY2MXA4MMKP63EVURKJOYSAW2VH7FUERB752MJODPC` | `0d0e396c241fe4bc327da132a9346f49151cb882b576ac777dac737b608629e1` | [View](https://stellar.expert/explorer/futurenet/contract/CDQDDAQSPZ47OERY2MXA4MMKP63EVURKJOYSAW2VH7FUERB752MJODPC) |
+| **arbiter_court** | Arbiter allowlist, cases, rulings | `CAIVT2NOK7U56BJHR5IPIFRF37SHHZFVID2AFTVJSVF5YP6D4GHWWKHT` | `70e133f817df15fca852e930a2e06d8cb42253a2cc1bf973b0b375d30f2492aa` | [View](https://stellar.expert/explorer/futurenet/contract/CAIVT2NOK7U56BJHR5IPIFRF37SHHZFVID2AFTVJSVF5YP6D4GHWWKHT) |
+| **escrow_core** | Deal state machine, custody | `CBH2YX55J4XOGXCRP5D4X2NFO6QF6J5NG4RDM3FORAVD7ZAZREGG2BRD` | `3ca14d8b73db928032a8d9e97502e736b4d4cd604e118053ca7aae5d45297f5f` | [View](https://stellar.expert/explorer/futurenet/contract/CBH2YX55J4XOGXCRP5D4X2NFO6QF6J5NG4RDM3FORAVD7ZAZREGG2BRD) |
 
 ---
 
@@ -615,12 +648,12 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ## Built for the Caatinga Bounty Challenge
 
-*Deployed on Stellar Futurenet • Wiring 9/9 • 38 frontend tests passing*
+*Deployed on Stellar Futurenet • 60 contract tests + 37 Vitest + 14 Playwright E2E (10 pass, 1 fail, 3 skip) • cargo audit with pending failures • lock_wiring done on all 4 contracts; allowed token must exist on Futurenet*
 
 ---
 
 **Links:**
-- [Futurenet Explorer - escrow_core](https://stellar.expert/explorer/futurenet/contract/CCYIHD3C2QLVUN3VD4XLCDJ6Y67UEIKKMMZOT77IXQ63IGWP57FOERYW)
-- [Futurenet Explorer - receipt_token](https://stellar.expert/explorer/futurenet/contract/CBD2SBLMG4YPBU4KKPFMWF2MYJFTKZ3V6VLGI5N6J5FCO3W5ZQDE6EY5)
-- [Futurenet Explorer - arbiter_court](https://stellar.expert/explorer/futurenet/contract/CCWV75RFZMTRGR74PHGIZHVYRGUW5DLCYVVWECFJ7NLF5UYUNP37YTB7)
-- [Futurenet Explorer - reputation](https://stellar.expert/explorer/futurenet/contract/CDHRE7XHJ2XZ5OFH5X2LRDXJ6GWSPSQ2MFDW4K67MMJW2LEGKJWS7GG7)
+- [Futurenet Explorer - escrow_core](https://stellar.expert/explorer/futurenet/contract/CBH2YX55J4XOGXCRP5D4X2NFO6QF6J5NG4RDM3FORAVD7ZAZREGG2BRD)
+- [Futurenet Explorer - receipt_token](https://stellar.expert/explorer/futurenet/contract/CDQDDAQSPZ47OERY2MXA4MMKP63EVURKJOYSAW2VH7FUERB752MJODPC)
+- [Futurenet Explorer - arbiter_court](https://stellar.expert/explorer/futurenet/contract/CAIVT2NOK7U56BJHR5IPIFRF37SHHZFVID2AFTVJSVF5YP6D4GHWWKHT)
+- [Futurenet Explorer - reputation](https://stellar.expert/explorer/futurenet/contract/CDG5DMPOPOGK2PJSMI5QKRTPJCRKKTC3SFTUSFXIEOWZKH2534R3BLJ2)

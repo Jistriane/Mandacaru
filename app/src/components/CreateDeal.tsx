@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { parseAmount, TOKENS } from '../types/contracts';
+import { useState, type FormEvent, useMemo } from 'react';
+import { parseAmount, formatAmount, TOKENS } from '../types/contracts';
 import { useWalletContext } from '../lib/WalletProvider';
 import { createDeal, isContractsConfigured } from '../lib/contracts';
 import { NETWORK_PASSPHRASE } from '../lib/network';
@@ -8,6 +8,10 @@ interface CreateDealProps {
   address: string;
   onDealCreated: (dealId: string) => void;
 }
+
+// Fee constants (matching contract: 2.5% fee, split 50/50 by default)
+const FEE_BPS = 250; // 2.5%
+const _DEFAULT_SPLIT_BPS = 5000; // 50%
 
 export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
   const { signTransaction } = useWalletContext();
@@ -21,6 +25,45 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
 
   const contractsReady = isContractsConfigured();
 
+  // Validation states
+  const sellerError = useMemo(() => {
+    if (!seller) return null;
+    if (!seller.startsWith('G') || seller.length !== 56) return 'Invalid Stellar address (must be G... 56 chars)';
+    if (seller === address) return 'Cannot create deal with yourself';
+    return null;
+  }, [seller, address]);
+
+  const amountError = useMemo(() => {
+    if (!amount) return null;
+    const amt = parseAmount(amount);
+    if (amt <= 0) return 'Amount must be positive';
+    return null;
+  }, [amount]);
+
+  const expirationError = useMemo(() => {
+    if (!expiresInDays) return null;
+    const days = parseInt(expiresInDays);
+    if (isNaN(days) || days < 1 || days > 365) return 'Expiration must be 1-365 days';
+    return null;
+  }, [expiresInDays]);
+
+  // Settlement preview
+  const settlementPreview = useMemo(() => {
+    if (!amount || amountError) return null;
+    const amt = parseAmount(amount);
+    const fee = (amt * BigInt(FEE_BPS)) / BigInt(10000);
+    const sellerNet = amt - fee;
+    const buyerRefund = amt - fee;
+    return {
+      gross: amt,
+      fee,
+      sellerNet,
+      buyerRefund,
+    };
+  }, [amount, amountError]);
+
+  const hasErrors = Boolean(sellerError || amountError || expirationError);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -31,25 +74,13 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
       return;
     }
 
-    if (!seller.startsWith('G') || seller.length !== 56) {
-      setError('Invalid seller address (must be G... 56 chars)');
-      return;
-    }
-    if (seller === address) {
-      setError('Cannot create deal with yourself');
-      return;
-    }
-    const amt = parseAmount(amount);
-    if (amt <= 0) {
-      setError('Amount must be positive');
-      return;
-    }
-    const days = parseInt(expiresInDays);
-    if (days < 1 || days > 365) {
-      setError('Expiration must be 1-365 days');
+    if (hasErrors) {
+      setError('Please fix the errors above before submitting.');
       return;
     }
 
+    const amt = parseAmount(amount);
+    const days = parseInt(expiresInDays);
     const expiresAt = Math.floor(Date.now() / 1000) + days * 86400;
 
     setLoading(true);
@@ -79,14 +110,19 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
   };
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-      <h2 className="text-xl font-semibold mb-4">Create New Escrow Deal</h2>
+    <div className="card p-6">
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>Create New Escrow Deal</h2>
+        {!contractsReady && (
+          <span className="badge badge-warning text-xs">Contracts not configured</span>
+        )}
+      </div>
 
       {error && (
         <div
           role="alert"
           aria-live="assertive"
-          className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-300 text-sm"
+          className="alert alert-error mb-4"
         >
           {error}
         </div>
@@ -96,15 +132,16 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
         <div
           role="status"
           aria-live="polite"
-          className="mb-4 p-3 bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg text-green-700 dark:text-green-300 text-sm"
+          className="alert alert-success mb-4"
         >
           {success}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        {/* Seller Address */}
         <div>
-          <label htmlFor="seller-address" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label htmlFor="seller-address" className="label label-required">
             Seller Address
           </label>
           <input
@@ -113,17 +150,22 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
             value={seller}
             onChange={(e) => setSeller(e.target.value)}
             placeholder="G..."
-            className="input-field w-full"
+            className={`input-field ${sellerError ? 'input-field-error' : ''}`}
             required
-            aria-describedby="seller-address-hint"
-            aria-invalid={error?.includes('seller') || false}
+            aria-describedby={sellerError ? 'seller-address-error' : 'seller-address-hint'}
+            aria-invalid={sellerError ? 'true' : 'false'}
           />
-          <p id="seller-address-hint" className="text-xs text-gray-500 mt-1">Stellar account ID of the seller</p>
+          {sellerError ? (
+            <p id="seller-address-error" className="hint hint-error" role="alert">{sellerError}</p>
+          ) : (
+            <p id="seller-address-hint" className="hint">Stellar account ID of the seller (G...)</p>
+          )}
         </div>
 
+        {/* Amount */}
         <div>
-          <label htmlFor="amount" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Amount
+          <label htmlFor="amount" className="label label-required">
+            Amount (USDC)
           </label>
           <input
             id="amount"
@@ -133,16 +175,21 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             placeholder="100.00"
-            className="input-field w-full"
+            className={`input-field ${amountError ? 'input-field-error' : ''}`}
             required
-            aria-describedby="amount-hint"
-            aria-invalid={error?.includes('Amount') || false}
+            aria-describedby={amountError ? 'amount-error' : 'amount-hint'}
+            aria-invalid={amountError ? 'true' : 'false'}
           />
-          <p id="amount-hint" className="text-xs text-gray-500 mt-1">Amount in USDC (7 decimals)</p>
+          {amountError ? (
+            <p id="amount-error" className="hint hint-error" role="alert">{amountError}</p>
+          ) : (
+            <p id="amount-hint" className="hint">Amount in USDC (7 decimals)</p>
+          )}
         </div>
 
+        {/* Expiration */}
         <div>
-          <label htmlFor="expiration-days" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label htmlFor="expiration-days" className="label label-required">
             Expiration (days)
           </label>
           <input
@@ -152,42 +199,86 @@ export function CreateDeal({ address, onDealCreated }: CreateDealProps) {
             max="365"
             value={expiresInDays}
             onChange={(e) => setExpiresInDays(e.target.value)}
-            className="input-field w-full"
+            className={`input-field ${expirationError ? 'input-field-error' : ''}`}
             required
-            aria-describedby="expiration-hint"
-            aria-invalid={error?.includes('Expiration') || false}
+            aria-describedby={expirationError ? 'expiration-error' : 'expiration-hint'}
+            aria-invalid={expirationError ? 'true' : 'false'}
           />
-          <p id="expiration-hint" className="text-xs text-gray-500 mt-1">Deal expires after this many days</p>
+          {expirationError ? (
+            <p id="expiration-error" className="hint hint-error" role="alert">{expirationError}</p>
+          ) : (
+            <p id="expiration-hint" className="hint">Deal expires after this many days (1-365)</p>
+          )}
         </div>
 
+        {/* Token */}
         <div>
-          <label htmlFor="token" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label htmlFor="token" className="label">
             Token
           </label>
           <select
             id="token"
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            className="input-field w-full"
+            className="input-field"
+            disabled={!contractsReady}
           >
-            <option value={TOKENS.usdc}>USDC (Testnet)</option>
+            <option value={TOKENS.usdc}>USDC (Futurenet)</option>
           </select>
+          <p className="hint">Token must be allowed in escrow_core contract</p>
         </div>
+
+        {/* Settlement Preview */}
+        {settlementPreview && (
+          <div className="p-4 rounded-lg border" style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-light)' }}>
+            <h4 className="font-medium text-sm mb-3" style={{ color: 'var(--text-primary)' }}>Settlement Preview</h4>
+            <dl className="grid grid-cols-2 gap-2 text-sm">
+              <div>
+                <dt className="hint">Gross Amount</dt>
+                <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>{formatAmount(settlementPreview.gross)} USDC</dd>
+              </div>
+              <div>
+                <dt className="hint">Protocol Fee (2.5%)</dt>
+                <dd className="font-mono font-medium" style={{ color: 'var(--color-warning)' }}>{formatAmount(settlementPreview.fee)} USDC</dd>
+              </div>
+              <div>
+                <dt className="hint">Seller Receives</dt>
+                <dd className="font-mono font-medium" style={{ color: 'var(--color-success)' }}>{formatAmount(settlementPreview.sellerNet)} USDC</dd>
+              </div>
+              <div>
+                <dt className="hint">Buyer Refund (if expired)</dt>
+                <dd className="font-mono font-medium" style={{ color: 'var(--color-info)' }}>{formatAmount(settlementPreview.buyerRefund)} USDC</dd>
+              </div>
+            </dl>
+          </div>
+        )}
 
         <button
           type="submit"
-          disabled={loading}
-          className="btn-primary w-full py-2.5 disabled:opacity-50"
+          disabled={loading || !contractsReady || hasErrors}
+          className="btn btn-primary btn-lg w-full"
           aria-busy={loading}
         >
-          {loading ? 'Creating...' : 'Create Deal'}
+          {loading ? (
+            <>
+              <span className="spinner" aria-hidden="true"></span>
+              Creating...
+            </>
+          ) : (
+            'Create Deal'
+          )}
         </button>
       </form>
 
-      <div className="mt-4 p-3 bg-gray-50 dark:bg-gray-900 rounded-lg text-xs text-gray-600 dark:text-gray-400">
-        <p><strong>Flow:</strong> Create → Fund → Seller marks delivered → Buyer releases</p>
-        <p><strong>Dispute:</strong> Either party can open dispute before release</p>
-        <p><strong>Expiry:</strong> Auto-refund to buyer if not funded; auto-release to seller if delivered but no action</p>
+      <div className="mt-5 p-3 rounded-lg text-xs" style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-light)' }}>
+        <p className="font-medium mb-2" style={{ color: 'var(--text-primary)' }}>Deal Flow</p>
+        <div className="space-y-1" style={{ color: 'var(--text-secondary)' }}>
+          <p><span className="font-medium">1. Create</span> — Buyer creates deal with seller, amount, expiry</p>
+          <p><span className="font-medium">2. Fund</span> — Buyer funds escrow → receipt token minted to seller</p>
+          <p><span className="font-medium">3. Deliver</span> — Seller marks delivered → buyer releases funds</p>
+          <p><span className="font-medium">4. Dispute</span> — Either party can open dispute before release</p>
+          <p><span className="font-medium">5. Expiry</span> — Auto-refund to buyer if not funded; auto-release to seller if delivered but no action</p>
+        </div>
       </div>
     </div>
   );
