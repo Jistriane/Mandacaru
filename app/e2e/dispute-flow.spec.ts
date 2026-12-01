@@ -1,5 +1,5 @@
 // E2E tests for Dispute Flow
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test.describe('Dispute Flow - Landing Page', () => {
   test.beforeEach(async ({ page }) => {

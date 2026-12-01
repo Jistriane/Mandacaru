@@ -30,7 +30,7 @@ vi.mock('../lib/contracts', () => ({
 }));
 
 // Mock WalletContext
-vi.mock('../lib/WalletProvider', () => ({
+vi.mock('../lib/stellar', () => ({
   useWalletContext: () => ({
     address: 'GXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
     signTransaction: mockSignTransaction,
@@ -62,23 +62,23 @@ describe('DealCard', () => {
     const deal = createMockDeal();
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByText(/funded/i)).toBeInTheDocument();
+    expect(screen.getByText(/financiado/i)).toBeInTheDocument();
     expect(screen.getByText(/0x0123/i)).toBeInTheDocument(); // deal ID prefix
-    expect(screen.getByText(/^buyer$/i)).toBeInTheDocument();
-    expect(screen.getByText(/^seller$/i)).toBeInTheDocument();
-    expect(screen.getByText(/1.0000000 USDC/i)).toBeInTheDocument(); // formatAmount output
+    expect(screen.getByText(/^comprador$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^vendedor/i)).toBeInTheDocument();
+    expect(screen.getByText(/1\.0000000 \(token do deal\)/i)).toBeInTheDocument();
   });
 
   it('shows correct state badge for each state', () => {
     const states: { state: DealState; label: RegExp }[] = [
-      { state: { Created: null }, label: /created/i },
-      { state: { Funded: null }, label: /funded/i },
-      { state: { Delivered: null }, label: /delivered/i },
-      { state: { Disputed: null }, label: /disputed/i },
-      { state: { Released: null }, label: /released/i },
-      { state: { Resolved: null }, label: /resolved/i },
-      { state: { Refunded: null }, label: /refunded/i },
-      { state: { Cancelled: null }, label: /cancelled/i },
+      { state: { Created: null }, label: /criado/i },
+      { state: { Funded: null }, label: /financiado/i },
+      { state: { Delivered: null }, label: /entregue/i },
+      { state: { Disputed: null }, label: /em disputa/i },
+      { state: { Released: null }, label: /liberado/i },
+      { state: { Resolved: null }, label: /resolvido/i },
+      { state: { Refunded: null }, label: /reembolsado/i },
+      { state: { Cancelled: null }, label: /cancelado/i },
     ];
 
     states.forEach(({ state, label }) => {
@@ -100,8 +100,36 @@ describe('DealCard', () => {
     const deal = createMockDeal({ state: { Created: null } });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByRole('button', { name: /fund deal/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /mark delivered/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /financiar deal/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /marcar como entregue/i })).not.toBeInTheDocument();
+  });
+
+  it('offers cancellation only to the connected buyer for Created', async () => {
+    const deal = createMockDeal({ state: { Created: null } });
+    const onAction = vi.fn();
+    const { rerender } = render(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller onAction={onAction} />);
+    expect(screen.queryByRole('button', { name: /cancelar deal/i })).not.toBeInTheDocument();
+    rerender(<DealCard deal={{ ...deal, state: { Funded: null } }} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
+    expect(screen.queryByRole('button', { name: /cancelar deal/i })).not.toBeInTheDocument();
+    rerender(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
+    const cancel = screen.getByRole('button', { name: /cancelar deal/i });
+    expect(cancel.parentElement?.closest('button')).toBeNull();
+    await userEvent.click(cancel);
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith('done', deal.id));
+    expect(mockCancelDeal).toHaveBeenCalledWith(deal.id, expect.any(Function), deal.buyer);
+    expect(onAction).toHaveBeenCalledWith('cancel', deal.id);
+  });
+
+  it('reports a cancellation failure and requests a refresh', async () => {
+    mockCancelDeal.mockRejectedValueOnce(new Error('recusada'));
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const deal = createMockDeal({ state: { Created: null } });
+    const onAction = vi.fn();
+    render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
+    await userEvent.click(screen.getByRole('button', { name: /cancelar deal/i }));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('recusada')));
+    expect(onAction).toHaveBeenCalledWith('done', deal.id);
+    alertSpy.mockRestore();
   });
 
   it('shows mark delivered button when deal is in Funded state and user is seller', () => {
@@ -111,7 +139,7 @@ describe('DealCard', () => {
     });
     render(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller={true} onAction={mockOnAction} />);
 
-    expect(screen.getByRole('button', { name: /mark delivered/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /marcar como entregue/i })).toBeInTheDocument();
   });
 
   it('shows release button when deal is in Delivered state and user is buyer', () => {
@@ -121,25 +149,24 @@ describe('DealCard', () => {
     });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByRole('button', { name: /release funds/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /liberar fundos/i })).toBeInTheDocument();
   });
 
   it('shows dispute button when deal is in Funded state', () => {
     const deal = createMockDeal({ state: { Funded: null } });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByRole('button', { name: /open dispute/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /abrir disputa/i })).toBeInTheDocument();
   });
 
-  it('shows dispute button for seller when deal is in Delivered state', () => {
+  it('does not offer dispute to seller, because the contract requires buyer authorization', () => {
     const deal = createMockDeal({
       state: { Delivered: null },
       seller: 'GYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY',
     });
     render(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller={true} onAction={mockOnAction} />);
 
-    // Seller can't release (only buyer can), so dispute button should show
-    expect(screen.getByRole('button', { name: /open dispute/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /abrir disputa/i })).not.toBeInTheDocument();
   });
 
   it('shows expire button when deal is expired and not settled', () => {
@@ -148,7 +175,7 @@ describe('DealCard', () => {
     });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByRole('button', { name: /expire deal/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /expirar deal/i })).toBeInTheDocument();
   });
 
   it('hides action buttons for terminal states', () => {
@@ -169,13 +196,12 @@ describe('DealCard', () => {
           onAction={mockOnAction}
         />
       );
-      expect(screen.queryByRole('button', { name: /fund deal/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /mark delivered/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /release funds/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /open dispute/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /cancel deal/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /expire deal/i })).not.toBeInTheDocument();
-      expect(screen.getByText(/settled/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /financiar deal/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /marcar como entregue/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /liberar fundos/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /abrir disputa/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /expirar deal/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/liquidado/i)).toBeInTheDocument();
       unmount();
     });
   });
@@ -188,7 +214,7 @@ describe('DealCard', () => {
     // Pass loadingAction that matches deal.id to simulate loading state
     render(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller={true} onAction={mockOnAction} loadingAction={deal.id} />);
 
-    expect(screen.getByRole('button', { name: /delivering\.\.\./i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /registrando entrega\.\.\./i })).toBeInTheDocument();
   });
 
   it('calls onRefresh after successful action', async () => {
@@ -199,7 +225,7 @@ describe('DealCard', () => {
     });
     render(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller={true} onAction={onAction} />);
 
-    const deliverButton = screen.getByRole('button', { name: /mark delivered/i });
+    const deliverButton = screen.getByRole('button', { name: /marcar como entregue/i });
     await userEvent.click(deliverButton);
 
     await waitFor(() => {
@@ -216,7 +242,7 @@ describe('DealCard', () => {
     const deal = createMockDeal({ state: { Created: null } });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    const fundButton = screen.getByRole('button', { name: /fund deal/i });
+    const fundButton = screen.getByRole('button', { name: /financiar deal/i });
     await userEvent.click(fundButton);
 
     await waitFor(() => {
@@ -230,46 +256,56 @@ describe('DealCard', () => {
     const deal = createMockDeal();
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByText(/show details/i)).toBeInTheDocument();
+    expect(screen.getByText(/ver detalhes/i)).toBeInTheDocument();
 
-    const expandButton = screen.getByRole('button', { name: /show details/i });
+    const expandButton = screen.getByRole('button', { name: /ver detalhes/i });
     await userEvent.click(expandButton);
 
     await waitFor(() => {
-      expect(screen.getByText(/token/i)).toBeInTheDocument();
+      expect(screen.getByText(/^token$/i)).toBeInTheDocument();
     });
-    expect(screen.getByText(/court/i)).toBeInTheDocument();
-    expect(screen.getByText(/settled/i)).toBeInTheDocument();
-    expect(screen.getByText(/hide/i)).toBeInTheDocument();
+    expect(screen.getByText(/tribunal/i)).toBeInTheDocument();
+    expect(screen.getByText(/liquidado/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ocultar detalhes/i })).toBeInTheDocument();
   });
 
   it('displays expires at timestamp in human readable format', () => {
     const deal = createMockDeal();
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByText(/^expires$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^expira em/i)).toBeInTheDocument();
   });
 
-  it('does not show dispute button when canRelease is true', () => {
-    // In Delivered state, buyer can release, so dispute should not show (per component logic)
+  it('allows buyer to dispute or release a delivered deal', () => {
     const deal = createMockDeal({
       state: { Delivered: null },
       buyer: 'GXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
     });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
-    expect(screen.getByRole('button', { name: /release funds/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /open dispute/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /liberar fundos/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /abrir disputa/i })).toBeInTheDocument();
   });
 
-  it('shows dispute button for seller in Delivered state', () => {
+  it('does not offer expiration for a disputed deal', () => {
     const deal = createMockDeal({
-      state: { Delivered: null },
+      state: { Disputed: null },
+      expires_at: String(Math.floor(Date.now() / 1000) - 3600),
       seller: 'GYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY',
     });
     render(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller={true} onAction={mockOnAction} />);
 
-    // Seller can't release, so dispute should show
-    expect(screen.getByRole('button', { name: /open dispute/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /expirar deal/i })).not.toBeInTheDocument();
+  });
+
+  it('opens the disputed case without nesting buttons', async () => {
+    const deal = createMockDeal({ state: { Disputed: null } });
+    const onAction = vi.fn();
+    render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
+    const button = screen.getByRole('button', { name: /ver disputa/i });
+    expect(button.closest('button')?.parentElement?.closest('button')).toBeNull();
+    await userEvent.click(button);
+    expect(onAction).toHaveBeenCalledWith('evidence', deal.id);
+    expect(screen.queryByRole('button', { name: /abrir disputa/i })).not.toBeInTheDocument();
   });
 });

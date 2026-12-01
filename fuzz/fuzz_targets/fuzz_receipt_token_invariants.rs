@@ -4,10 +4,7 @@
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use receipt_token::{ReceiptTokenClient, ReceiptTokenContract};
-use soroban_sdk::{
-    testutils::{Address as _, Register as _},
-    Address, Env, String,
-};
+use soroban_sdk::{testutils::Address as _, Address, Env, String};
 use std::vec::Vec as StdVec;
 
 #[derive(Arbitrary, Debug)]
@@ -26,9 +23,8 @@ fuzz_target!(|ops: StdVec<ReceiptOperation>| {
     let symbol = String::from_str(&env, "MREC");
     let decimals = 7_u32;
 
-    let receipt_id = env.register(ReceiptTokenContract, ());
+    let receipt_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
     let receipt_client = ReceiptTokenClient::new(&env, &receipt_id);
-    receipt_client.initialize(&admin, &name, &symbol, &decimals);
 
     let minter = Address::generate(&env);
     let to = Address::generate(&env);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useWalletContext } from '../lib/WalletProvider';
+import { useWalletContext } from '../lib/stellar';
 import { shortAddress } from '../types/contracts';
 
 export function WalletConnect() {
@@ -11,9 +11,9 @@ export function WalletConnect() {
     try {
       await connect();
     } catch (err) {
-      const message = 'Failed to connect wallet: ' + (err as Error).message;
+      const message = 'Falha ao conectar a carteira: ' + (err as Error).message;
       setError(message);
-      console.error('Wallet connect failed:', err);
+      console.error('Falha na conexão da carteira:', err);
     }
   };
 
@@ -23,8 +23,8 @@ export function WalletConnect() {
 
   if (address) {
     return (
-      <div className="flex items-center gap-3" role="region" aria-label="Wallet connected">
-        <span className="address-badge" aria-label={`Connected as ${shortAddress(address)}`}>
+      <div className="flex items-center gap-3" role="region" aria-label="Carteira conectada">
+        <span className="address-badge" aria-label={`Conectado como ${shortAddress(address)}`}>
           {shortAddress(address)}
         </span>
         <button
@@ -33,7 +33,7 @@ export function WalletConnect() {
           disabled={connecting}
           aria-busy={connecting}
         >
-          Disconnect
+          Desconectar
         </button>
         {error && (
           <div role="alert" aria-live="assertive" className="alert alert-error text-sm">
@@ -49,17 +49,17 @@ export function WalletConnect() {
       <button
         onClick={handleConnect}
         disabled={connecting}
-        className="btn btn-primary"
+        className="inline-flex items-center gap-2 rounded-md bg-[#e5a00d] px-4 py-2 text-sm font-semibold text-[#0b0f0d] transition-colors hover:bg-[#f0b429] disabled:cursor-not-allowed disabled:opacity-60"
         aria-busy={connecting}
-        aria-label={connecting ? 'Connecting to wallet...' : 'Connect Stellar wallet'}
+        aria-label={connecting ? 'Conectando à carteira...' : 'Conectar carteira Stellar'}
       >
         {connecting ? (
           <>
             <span className="spinner" aria-hidden="true"></span>
-            Connecting...
+            Conectando...
           </>
         ) : (
-          'Connect Wallet'
+          'Conectar carteira'
         )}
       </button>
       {error && (

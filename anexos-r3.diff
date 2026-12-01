@@ -1,0 +1,492 @@
+--- original/ARCHITECTURE MANDACARU.md
++++ corrigido/ARCHITECTURE MANDACARU.md
+@@ -3,7 +3,7 @@
+ > Escrow componível com arbitragem, token de recibo e reputação, em
+ > Soroban (Stellar). **Status:** Protótipo, deployado no Futurenet. Há
+ > defeitos Altos abertos no código (seção 2.6). Contratos **não
+-> auditados**. Não usar com fundos reais. **Versão do documento:** 0.2 ·
++> auditados**. O deploy atual na Futurenet veio de código local não publicado no GitHub [VERIFICAR] (seção 15). Não usar com fundos reais. **Versão do documento:** 0.2 ·
+ > **Rede-alvo:** Stellar Futurenet
+ 
+ ## Legenda de evidência
+@@ -215,12 +215,14 @@
+   Admin                                  multisig                                  conta única (*deployer*)
+   *pause*                                emergência                                bloqueia só *create_deal* e *fund*
+ 
+-**Defeitos Altos abertos (bloqueiam qualquer uso com valor):**
++A coluna da direita descreve o código do GitHub (`main` @ `0a9fbab`). O código local que gerou o deploy atual, não publicado no GitHub [VERIFICAR], muda vários itens: `__constructor`, `lock_wiring` com evento `Wired`, `AdminConfig`/`set_admin_config`, `expire_dispute`, contadores u32 e deduplicação de árbitros. A interface on-chain confirma `__constructor`, `set_admin_config`, `lock_wiring` e `expire_dispute`.
+ 
+-1.  *escrow_core.release()* não grava *Released* nem *settled = true* (`contracts/escrow_core/src/lib.rs:215-224`). O deal pode ser liquidado de novo. Viola I4 e I6.
+-2.  *escrow_core.get_deal()* lê `persistent` com a chave `(deal, deal_id)` e usa `expect` com extensão de TTL. Corrigido (ver `docs/FRICTION_LOG.md`); chave inexistente ainda causa trap sem mensagem.
+-3.  *settle_with_split*: `buyer_refund = amount - fee - seller_share` fica negativo quando `split_bps + fee_bps > 10000` (`:519-521`). Viola I3.
+-4.  *create_deal* sem *buyer.require_auth()* e com deals em storage instance (`:91-153`).
++**Defeitos Altos abertos no código do GitHub (bloqueiam qualquer uso com valor):**
++
++1.  *escrow_core.release()* não grava *Released* nem *settled = true* (`contracts/escrow_core/src/lib.rs:215-224`). O deal pode ser liquidado de novo. Viola I4 e I6. Corrigido no código local, não publicado no GitHub [VERIFICAR].
++2.  *escrow_core.get_deal()* lê `persistent["deals"]`, que nunca é escrito (`:433-440`). Sempre falha no GitHub. No código local, não publicado no GitHub [VERIFICAR], lê `persistent` com a chave `(deal, deal_id)` e usa `expect` com extensão de TTL; chave inexistente gera `DealNotFound`.
++3.  *settle_with_split*: `buyer_refund = amount - fee - seller_share` fica negativo quando `split_bps + fee_bps > 10000` (`:519-521`). Viola I3. No código local, não publicado no GitHub [VERIFICAR], vale a regra opção A: split sobre `amount - fee` e `buyer_refund` por subtração.
++4.  *create_deal* sem *buyer.require_auth()* e com deals em storage instance (`:91-153`). No código local, exige `buyer.require_auth()` (não publicado no GitHub [VERIFICAR]).
+ 5.  Frontend: transação com conta fictícia como source, sem *prepareTransaction* (`app/src/lib/stellar.ts:37-54`, `app/src/lib/contracts.ts:154-163`); rede fixa em Testnet, contratos no Futurenet.
+ 
+ ## 3. Ordem de deploy e fiação (Caatinga)
+@@ -628,21 +630,33 @@
+ 
+ ## 15. Deploy Realizado — Futurenet (2026-11-29)
+ 
+-### 15.1 Contratos Deployados
+-
+-Deploy de 2026-11-29 05:18 UTC (02:18 em Brasília), gitCommit `2b487bb3e6bfd3b0ff3e19a6799e6d5ca2e87387`. Fonte: `caatinga.artifacts.json`.
+-
+-| Contrato | Contract ID | WASM Hash | Deployed At | Stellar Expert |
+-|----------|-------------|-----------|-------------|----------------|
+-| reputation | `CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS` | `83675289c315e74cdea8f0a2f29ecc43ceecafaa241ccacf1152d8c4d3b312ba` | 2026-11-29 | [View](https://stellar.expert/explorer/futurenet/contract/CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS) |
+-| receipt_token | `CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL` | `f5550cbe720b50fd3d5b7e15394ab4923c7c34de82bc889f918c2687f65d8d4a` | 2026-11-29 | [View](https://stellar.expert/explorer/futurenet/contract/CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL) |
+-| arbiter_court | `CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT` | `06d8ed3867b9b3cb9d73c3063202344606f9523a785cef50cb17c5982d04ec66` | 2026-11-29 | [View](https://stellar.expert/explorer/futurenet/contract/CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT) |
+-| escrow_core | `CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV` | `21ba6c3e2443a646d940efc9ceef06186ca4d4111a2c3f87e4135bb3f65ec71b` | 2026-11-29 | [View](https://stellar.expert/explorer/futurenet/contract/CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV) |
+-
+-#### 15.1.1 Histórico (superado)
+-
+-Os deploys anteriores (de 2026-11-27 e de 2026-11-29 02:33, 03:21, 03:32 e 03:48 UTC) foram substituídos pelos Contract IDs da seção 15.1. Os IDs antigos foram removidos deste documento; o histórico permanece no git (versões anteriores deste arquivo).
+-
++### 15.1 Contratos Deployados
++
++Geração atual (c), em 2026-11-29. Foi deployada a partir da árvore local `fix/revisao-jibso-correcoes`, não publicado no GitHub [VERIFICAR]. A hora exata do deploy não está no GitHub [VERIFICAR].
++
++| Contrato | Contract ID | WASM Hash | Stellar Expert |
++|----------|-------------|-----------|----------------|
++| reputation | `CAB7UENQLQPK34I4FE6CEMYJZBFUHJXJ6BBBSL5JCM5676RME3J5JXMU` | `83675289c315e74cdea8f0a2f29ecc43ceecafaa241ccacf1152d8c4d3b312ba` | [View](https://stellar.expert/explorer/futurenet/contract/CAB7UENQLQPK34I4FE6CEMYJZBFUHJXJ6BBBSL5JCM5676RME3J5JXMU) |
++| receipt_token | `CAMUAEGK3DIS2IBHT5YRQKBSWBARRZF2LX5RF3F7YCEQBW7A3AKCNU33` | `f5550cbe720b50fd3d5b7e15394ab4923c7c34de82bc889f918c2687f65d8d4a` | [View](https://stellar.expert/explorer/futurenet/contract/CAMUAEGK3DIS2IBHT5YRQKBSWBARRZF2LX5RF3F7YCEQBW7A3AKCNU33) |
++| arbiter_court | `CDDOCIOCZSFJJFSM5LTEULDHGYQFPYHSOWFMGJGT7HQOE74RVV5ERVMG` | `06d8ed3867b9b3cb9d73c3063202344606f9523a785cef50cb17c5982d04ec66` | [View](https://stellar.expert/explorer/futurenet/contract/CDDOCIOCZSFJJFSM5LTEULDHGYQFPYHSOWFMGJGT7HQOE74RVV5ERVMG) |
++| escrow_core | `CBZDM4LI6QZTFBC2MKNH7BE3KJI5U3TPIZ3FQ2PBAFSSN7SMK4ZBYITZ` | `1f7912bb09b6fe3f76c438878a3e027e4f143a0a69f9031abd5a0b11c8b454db` | [View](https://stellar.expert/explorer/futurenet/contract/CBZDM4LI6QZTFBC2MKNH7BE3KJI5U3TPIZ3FQ2PBAFSSN7SMK4ZBYITZ) |
++
++Conferido on-chain em 2026-11-29 (leitura RPC na Futurenet, sem transação):
++
++- Os 4 WASM hashes batem com o código instalado on-chain.
++- A interface deployada tem `__constructor`, `set_admin_config`, `lock_wiring` e `expire_dispute`. Nada disso existe no código do GitHub (`main` @ `0a9fbab`), que ainda usa `initialize`. O código que gerou o deploy não foi publicado no GitHub [VERIFICAR]. O commit `a48c688` citado no README não existe no remoto.
++- `wlocked = true` em escrow_core e arbiter_court. arbiter_court tem 1 árbitro, `dtimeout = 86400` e `ewindow = 3600`.
++- `admin_cfg` tem `threshold = 1` e um único signer, igual ao `admin`. Na prática é uma chave só, não multisig.
++- `atokens` lista `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` (USDC da **Testnet**). Esse contrato não existe na Futurenet, então `create_deal`/`fund` não funcionam com o token liberado hoje.
++- `dcounter = 0`: nenhum deal foi criado. O smoke só lê `version`.
++- Esses IDs não estão em `caatinga.artifacts.json` nem em `app/src/contracts/generated/` do GitHub. Lá ainda aparecem o deploy de 05:18 UTC (`CCYIHD3…`) e o RPC da Testnet.
++
++#### 15.1.1 Histórico (superado)
++
++- Geração (b): `CBNHM4…` (reputation), `CDPAAC…` (receipt_token), `CD7IZD…` (arbiter_court), `CB4NZI…` (escrow_core, hash `21ba6c3e…`). Também veio de código local: tem `__constructor` e `expire_dispute`. Foi substituída pela (c).
++- Deploy de 05:18 UTC (gitCommit `2b487bb`): `CDHRE7…`, `CBD2SB…`, `CCWV75…`, `CCYIHD3…`. Ainda é o que está em `caatinga.artifacts.json` e nos bindings do GitHub.
++- Deploys de 2026-11-27 e de 2026-11-29 (02:33, 03:21, 03:32 e 03:48 UTC): substituídos.
++
+ ### 15.2 Grafo de Dependências
+ 
+ ```mermaid
+@@ -655,14 +669,16 @@
+ 
+ ### 15.3 Fiação (ctg wire)
+ 
+-**Estado do deploy de 05:18 UTC (registro do README/DEPLOY.md, não relido on-chain nesta revisão) [VERIFICAR]:** os quatro contratos inicializados. `reputation` com writers = [escrow_core, arbiter_court]. `arbiter_court`: escrow = CCYIHD3..., wlocked = false. `escrow_core`: court = CCWV75..., wlocked = false.
++Estado on-chain da geração (c), lido em 2026-11-29: os quatro contratos estão inicializados. `escrow_core.court` = `CDDOCIOC…`. `arbiter_court.escrow` = `CBZDM4LI…`, com `wired = true`. `wlocked = true` nos dois.
++
++O config do GitHub tem estes 5 passos de fiação, depois de 4 `initialize`. O config local usa `__constructor` [VERIFICAR]:
+ 
+ 1. `receipt_token.set_minter(escrow_core)`: aplicado
+ 2. `reputation.add_writer(escrow_core)` e `reputation.add_writer(arbiter_court)`: aplicados
+ 3. `arbiter_court.bind_escrow(escrow_core)`: aplicado
+ 4. `escrow_core.bind_court(arbiter_court)`: aplicado
+ 
+-`lock_wiring()` não faz parte do `ctg wire` (fora do config) e **não foi executado** em nenhum contrato. **Pendente:** decisão sobre `lock_wiring()`. `bind_court` e `bind_escrow` já verificam o lock no código.
++`lock_wiring()` não faz parte do `ctg wire`. Foi executado à mão em `escrow_core` e `arbiter_court` (confirmado on-chain). `set_token_allowed` foi aplicado, mas com o USDC da Testnet, que não existe na Futurenet. `add_arbiter` foi aplicado (1 árbitro).
+ 
+ ### 15.4 Verificações Pós-Deploy
+ 
+@@ -671,7 +687,7 @@
+ ctg smoke --network futurenet --source deployer
+ ```
+ 
+-**Resultado:** `ctg smoke` passou no deploy (lê `version()` dos 4 contratos; não executa fluxo). `ctg status` pendente de reexecução. Wiring 9/9; `lock_wiring` não executado [VERIFICAR on-chain].
++**Resultado:** `ctg smoke` passou no deploy (lê `version()` dos 4 contratos; não executa fluxo). `ctg status` pendente de reexecução. `lock_wiring` executado (on-chain). Nenhum deal criado (`dcounter = 0`).
+ 
+ ### 15.5 Testes Executados (Atualizado 2026-11-29)
+ 
+@@ -685,7 +701,7 @@
+ | property (proptest) | 10 | Sim: Pass |
+ | **Total** | **55** | **Sim: 100% Pass** |
+ 
+-Os 55 passam, mas não cobrem os defeitos 1-4 da seção 2.6. `cargo fmt --check` e `cargo clippy -D warnings` falham.
++Números do código do GitHub (`0a9fbab`, reexecutado em 2026-11-29). Os 55 passam, mas não cobrem os defeitos 1-4 da seção 2.6. `cargo fmt --check` e `cargo clippy -D warnings` falham. O código local declara 58 testes (escrow_core 20) e fmt/clippy ok, não publicado no GitHub [VERIFICAR].
+ 
+ ### 15.6 Frontend
+ 
+@@ -704,7 +720,7 @@
+ | DisputeFlow | 8 | Sim: Pass |
+ | contracts (RPC) | 5 | Sim: Pass |
+ | **Total Vitest** | **38** | **Sim: 100% Pass** |
+-| Playwright E2E | 14 (3 skipped) | 10 pass, 1 fail (`happy-path.spec.ts:31`) |
++| Playwright E2E | 14 (3 skipped) | GitHub: 10 pass, 1 fail (`happy-path.spec.ts:31`); local: 11 pass (não publicado no GitHub [VERIFICAR]) |
+ 
+ - **Build:** Sim, `npm run build` (TypeScript + Vite)
+ - **Lint:** Sim, `npm run lint` (oxlint)
+--- original/FRONTEND.md
++++ corrigido/FRONTEND.md
+@@ -2,6 +2,8 @@
+ 
+ Documento atual do frontend em `app/`. Descreve o que existe no código, não planos futuros.
+ 
++> **Atenção:** este texto segue o código local, que não está no GitHub [VERIFICAR]. No GitHub (`main` @ `0a9fbab`), o frontend fixa a Testnet (`app/src/lib/stellar.ts:8-9`, `network.ts:3`, `contracts.ts:160`, `ProductionWalletProvider.tsx:18`), monta transações com conta fictícia e sem `prepareTransaction` (`stellar.ts:37-54`, `contracts.ts:154-163`), e não lê `VITE_RPC_URL`, `VITE_HORIZON_URL` nem `VITE_NETWORK_PASSPHRASE`.
++
+ ## 1. Stack
+ 
+ | Camada | Tecnologia | Versão no `app/package.json` |
+@@ -55,15 +57,18 @@
+ | `VITE_RPC_URL` | Stellar RPC | `https://rpc-futurenet.stellar.org` |
+ | `VITE_HORIZON_URL` | Horizon | `https://horizon-futurenet.stellar.org` |
+ | `VITE_NETWORK_PASSPHRASE` | Passphrase da rede | `Test SDF Future Network ; October 2022` |
+-| `VITE_USDC_TOKEN` | Token de pagamento | Fallback de testnet em `types/contracts.ts` |
++| `VITE_USDC_TOKEN` | Token de pagamento | Fallback de testnet em `types/contracts.ts` (não está no `.env.example`) |
++| `VITE_WALLETCONNECT_PROJECT_ID` | Projeto WalletConnect | `demo-project-id` (`ProductionWalletProvider.tsx:15`) |
++
++`VITE_RPC_URL`, `VITE_HORIZON_URL` e `VITE_NETWORK_PASSPHRASE` existem só no código local, não publicado no GitHub [VERIFICAR]. O `app/.env.example` do GitHub tem apenas os 4 IDs e `VITE_WALLETCONNECT_PROJECT_ID`.
+ 
+-Os IDs de contrato vêm de `caatinga.artifacts.json` (`networks.futurenet`). Não usar IDs de gerações anteriores (`history` desse arquivo).
++Os IDs de contrato vêm de `caatinga.artifacts.json` (`networks.futurenet`). Não usar IDs de gerações anteriores (`history` desse arquivo). O arquivo do GitHub ainda tem o deploy de 05:18 UTC (`CCYIHD3…`). Os IDs atuais (`CBZDM4…` etc.) estão só no local [VERIFICAR].
+ 
+-O `TOKENS.usdc` de `types/contracts.ts` é um **USDC externo de testnet**, não um contrato deste projeto. Em outra rede, defina `VITE_USDC_TOKEN`.
++O `TOKENS.usdc` de `types/contracts.ts` é um **USDC externo de testnet** (`CDLZFC3S…`), não um contrato deste projeto. Em outra rede, defina `VITE_USDC_TOKEN`. **Esse contrato não existe na Futurenet**, e é justamente o token liberado on-chain em `escrow_core` (`atokens`). Do jeito que está, `create_deal`/`fund` na Futurenet falham.
+ 
+ ## 4. Regra de split (opção A)
+ 
+-Aplicada no contrato `escrow_core` (função `rule`/`resolve`, linhas ~576–589 de `contracts/escrow_core/src/lib.rs`):
++Aplicada no contrato `escrow_core` (função `rule`/`resolve`, linhas ~576–589 de `contracts/escrow_core/src/lib.rs` no código local, não publicado no GitHub [VERIFICAR]). No GitHub, a regra antiga continua (`:519-521`): `seller_share = amount * split_bps / 10000` e `buyer_refund = amount - fee - seller_share`, que fica negativo quando `split_bps + fee_bps > 10000`.
+ 
+ ```
+ fee             = amount * fee_bps / 10000
+@@ -78,7 +83,7 @@
+ 
+ ## 5. Geração de bindings
+ 
+-Os bindings em `app/src/contracts/generated/` são gerados pelo Caatinga (`ctg`) a partir dos WASM publicados, com os IDs atuais. Não editar esses arquivos à mão. Os bindings acompanham a geração de deploy atual (ver `docs/DEPLOY.md`); não há passo de regeneração documentado no frontend.
++Os bindings em `app/src/contracts/generated/` são gerados pelo Caatinga (`ctg`) a partir dos WASM publicados, com os IDs atuais. Não editar esses arquivos à mão. Os bindings acompanham a geração de deploy atual (ver `docs/DEPLOY.md`); não há passo de regeneração documentado no frontend. No GitHub, os bindings ainda apontam para `CCYIHD3…` e para `https://soroban-testnet.stellar.org` (ex.: `generated/escrow_core/.caatinga-bindings.json`). Regenerar com os IDs atuais.
+ 
+ Os arquivos `caatinga-polyfills.ts` existem em cada contrato gerado e são mantidos pelo gerador.
+ 
+@@ -99,13 +104,15 @@
+ ## 7. Testes
+ 
+ - **Vitest: 38 testes** em `DealCard`, `CreateDeal`, `DisputeFlow` e `lib/contracts`.
+-- **Playwright: 14 casos, 11 passam e 3 são pulados.** Os 3 pulados são placeholders (`test.describe.skip` com `expect(true).toBe(true)`) em `e2e/expiry-flow.spec.ts` e `e2e/dispute-flow-e2e.spec.ts`. Não cobrem fluxo real.
++- **Playwright: 14 casos, 11 passam e 3 são pulados** (código local [VERIFICAR]; no GitHub, a última execução deu 10 pass e 1 fail em `happy-path.spec.ts:31`). Os 3 pulados são placeholders (`test.describe.skip` com `expect(true).toBe(true)`) em `e2e/expiry-flow.spec.ts` e `e2e/dispute-flow-e2e.spec.ts`. Não cobrem fluxo real.
+ 
+ ## 8. Limitações conhecidas
+ 
+ 1. **Cálculo do split não exibido:** `DisputeFlow.tsx` não mostra o valor líquido após taxa nem o `buyer_refund` antes do árbitro assinar.
+-2. **`DEPLOY_LEDGER` placeholder:** `lib/contracts.ts` usa `1000000` com `TODO` no cálculo de TTL, em vez de ler o ledger real de `caatinga.artifacts.json`.
+-3. **Somente Futurenet:** os IDs e a passphrase padrão são de Futurenet. Outras redes exigem variáveis de ambiente.
++2. **`DEPLOY_LEDGER` placeholder** (só no código local; não existe no `contracts.ts` do GitHub [VERIFICAR]): `lib/contracts.ts` usa `1000000` com `TODO` no cálculo de TTL, em vez de ler o ledger real de `caatinga.artifacts.json`.
++3. **Somente Futurenet** (código local): os IDs e a passphrase padrão são de Futurenet. Outras redes exigem variáveis de ambiente. No GitHub é o contrário: rede fixa em Testnet, contratos na Futurenet.
++7. **Token padrão inexistente na Futurenet:** o fallback `TOKENS.usdc` é o USDC da Testnet. Defina `VITE_USDC_TOKEN` com um token da Futurenet, liberado via `set_token_allowed`.
++8. **Nenhum deal criado on-chain** (`dcounter = 0` em `escrow_core`): o fluxo com carteira real ainda não foi testado na Futurenet.
+ 4. **Sem auditoria externa.** Ver `docs/SECURITY_REVIEW.md`.
+ 5. **`cargo audit` com falhas pendentes** no backend Rust (ver README). Não afeta diretamente o frontend, mas o pacote de release não está limpo.
+ 6. **Versão do SDK:** o `ctg` emite aviso de que `@stellar/stellar-sdk` 17.4.0 é mais recente que a última versão testada (16.0.1). A atualização não foi feita.
+--- original/Links do projeto Mandacaru.md
++++ corrigido/Links do projeto Mandacaru.md
+@@ -14,28 +14,27 @@
+ 
+ ## Contratos Deployados no Futurenet
+ 
+-Deploy de 2026-11-29 11:23 UTC (08:23 em Brasília), gitCommit `4213157`, com `postDeploy` completo e smoke test. Fonte: `caatinga.artifacts.json`. Os deploys anteriores de 2026-11-29 foram substituídos.
++Geração atual (c), conferida on-chain em 2026-11-29. O código que gerou o deploy não foi publicado no GitHub [VERIFICAR]. Os deploys anteriores foram substituídos, inclusive a geração (b) (`CBNHM4…`, `CDPAAC…`, `CD7IZD…`, `CB4NZI…`), que esta página listava. A geração (b) não veio do commit `4213157`: tinha `__constructor` e `expire_dispute`, que não existem nesse commit.
+ 
+ ### reputation
+-- **Contract ID:** `CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS`
++- **Contract ID:** `CAB7UENQLQPK34I4FE6CEMYJZBFUHJXJ6BBBSL5JCM5676RME3J5JXMU`
+ - **WASM Hash:** `83675289c315e74cdea8f0a2f29ecc43ceecafaa241ccacf1152d8c4d3b312ba`
+-- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CBNHM4TZTTLO6OL6NEN2QJFPOXNX4LRSJMPUAHU3DSSY3K5H6CNX7QUS
++- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CAB7UENQLQPK34I4FE6CEMYJZBFUHJXJ6BBBSL5JCM5676RME3J5JXMU
+ 
+ ### receipt_token
+-- **Contract ID:** `CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL`
++- **Contract ID:** `CAMUAEGK3DIS2IBHT5YRQKBSWBARRZF2LX5RF3F7YCEQBW7A3AKCNU33`
+ - **WASM Hash:** `f5550cbe720b50fd3d5b7e15394ab4923c7c34de82bc889f918c2687f65d8d4a`
+-- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CDPAAC3EDIFBF2AB7IH4IVNIENSEMCZXOWDMOM7R2RMDU7BGPGRFMYDL
++- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CAMUAEGK3DIS2IBHT5YRQKBSWBARRZF2LX5RF3F7YCEQBW7A3AKCNU33
+ 
+ ### arbiter_court
+-- **Contract ID:** `CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT`
++- **Contract ID:** `CDDOCIOCZSFJJFSM5LTEULDHGYQFPYHSOWFMGJGT7HQOE74RVV5ERVMG`
+ - **WASM Hash:** `06d8ed3867b9b3cb9d73c3063202344606f9523a785cef50cb17c5982d04ec66`
+-- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CD7IZDYDEMFFOOK7WJ7OL5BGB7PM3MUJW5IHMAA2A4BI6TSU65LJLSUT
++- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CDDOCIOCZSFJJFSM5LTEULDHGYQFPYHSOWFMGJGT7HQOE74RVV5ERVMG
+ 
+ ### escrow_core
+-- **Contract ID:** `CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV`
+-- **WASM Hash:** `21ba6c3e2443a646d940efc9ceef06186ca4d4111a2c3f87e4135bb3f65ec71b`
+-- **Deployed:** 2026-11-29T11:23:38.854Z
+-- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CB4NZIXU75JK363RDHCHRODMTKYDIRZ5CGLDOZOYCIEQQNTNDWWNAOXV
++- **Contract ID:** `CBZDM4LI6QZTFBC2MKNH7BE3KJI5U3TPIZ3FQ2PBAFSSN7SMK4ZBYITZ`
++- **WASM Hash:** `1f7912bb09b6fe3f76c438878a3e027e4f143a0a69f9031abd5a0b11c8b454db`
++- **Stellar Expert:** https://stellar.expert/explorer/futurenet/contract/CBZDM4LI6QZTFBC2MKNH7BE3KJI5U3TPIZ3FQ2PBAFSSN7SMK4ZBYITZ
+ 
+ ## Frontend
+ - **App:** `/app` (React + TypeScript + Vite + stellar-wallet-kit)
+@@ -43,4 +42,11 @@
+ ## Arquivos de Configuração
+ - `caatinga.config.ts` — Configuração de deploy e fiação
+ - `caatinga.artifacts.json` — Artefatos gerados (IDs, hashes, timestamps)
+-- `app/.env.local` — Variáveis de ambiente do frontend (VITE_*); não versionado. Modelo em `app/.env.example`
+\ No newline at end of file
++- `app/.env.local` — Variáveis de ambiente do frontend (VITE_*); não versionado. Modelo em `app/.env.example`
++
++## Estado on-chain (geração c)
++
++- `wlocked = true` em escrow_core e arbiter_court.
++- Token liberado: USDC da Testnet (`CDLZFC3S…`), que não existe na Futurenet.
++- `dcounter = 0`: nenhum deal criado.
++- `admin_cfg`: 1 signer, threshold 1.
+--- original/PLAN_COMPLETION.md
++++ corrigido/PLAN_COMPLETION.md
+@@ -2,18 +2,18 @@
+ 
+ ## Current Status: **Protótipo** (revisado em 2026-11-29)
+ 
+-O escopo planejado foi implementado, mas há defeitos Altos abertos no código (ver "Open Defects"). Não usar com fundos reais.
++O escopo planejado foi implementado, mas há defeitos Altos abertos no código do GitHub (ver "Open Defects"). O deploy atual na Futurenet veio de código local com correções, não publicado no GitHub [VERIFICAR]. Não usar com fundos reais.
+ 
+ ### Already Done (Core Infrastructure)
+ - **4 Smart Contracts** (reputation, receipt_token, arbiter_court, escrow_core) - implemented, tested, deployed on Futurenet
+-- **55 contract tests passing** (4 reputation + 3 receipt_token + 5 arbiter_court + 17 escrow_core unit + 16 integration + 10 property)
++- **55 contract tests passing no GitHub; 58 no código local (não publicado no GitHub [VERIFICAR])** (4 reputation + 3 receipt_token + 5 arbiter_court + 17 escrow_core unit + 16 integration + 10 property)
+ - **Property tests** (proptest) for key invariants I1-I7
+ - **Fuzz targets** (cargo-fuzz) for all 4 contracts (+ `fuzz_target_1.rs`)
+ - **caatinga.config.ts** + **caatinga.artifacts.json** configured and committed
+ - **Frontend React app** with wallet connect, deal creation, deal cards, dispute flow
+ - **CI/CD pipelines** (ci.yml, deploy-testnet.yml) - configurados, mas não passam como estão: `cargo fmt --check` e `clippy -D warnings` falham; `nextest`, `cargo audit`, `cargo deny` e `cyclonedx` não são instalados; `cargo build` de contrato é bloqueado pelo soroban-sdk 28 (usar `stellar contract build`)
+ - **Documentation** no repo: README.md, docs/DEPLOY.md, docs/COMPOSABILITY_RISKS.md, docs/FRICTION_LOG.md, docs/SECURITY_REVIEW.md. `ARCHITECTURE MANDACARU.md` é local (no `.gitignore`). `docs/VIDEO_DEMO_SCRIPT.md` foi removido no commit `4213157`
+-- **Redeployed on Futurenet** em 2026-11-29 05:18 UTC (gitCommit `2b487bb`; IDs em `caatinga.artifacts.json`). Fiação: 9 de 9 passos aplicados via `ctg invoke`, um a um, porque `ctg wire` não é idempotente (registro do README/DEPLOY.md) [VERIFICAR on-chain]. `lock_wiring` não faz parte do `ctg wire` e não foi executado (`wlocked = false` em `escrow_core` e `arbiter_court`). `escrow_core.set_token_allowed` e `arbiter_court.add_arbiter` não estão no `postDeploy`; sem eles, `create_deal` e `dispute` falham [VERIFICAR on-chain]. Verificação dos eventos `DealCreated`/`CaseOpened` na rede ainda pendente.
++- **Redeployed on Futurenet** em 2026-11-29 (geração (c): `CAB7UE…`, `CAMUAE…`, `CDDOCI…`, `CBZDM4…`), a partir de código local, não publicado no GitHub [VERIFICAR]. `caatinga.artifacts.json` do GitHub ainda lista o deploy de 05:18 UTC (`CCYIHD3…`). Conferido on-chain: `wlocked = true` em `escrow_core` e `arbiter_court`; 1 árbitro; `admin_cfg` com 1 signer e threshold 1. O token liberado é o USDC da Testnet (`CDLZFC3S…`), que não existe na Futurenet, então `create_deal` falha. `dcounter = 0`: eventos `DealCreated`/`CaseOpened` ainda não verificados porque nenhum deal foi criado.
+ 
+ ### Already Done (Frontend Tests - Phase 1)
+ - Test dependencies installed (@testing-library/react, @testing-library/user-event, jsdom, vitest)
+@@ -58,7 +58,9 @@
+ - Mobile Testing on real devices - CSS ready, requires manual validation
+ - E2E Full Flows - requires robust RPC mocking infrastructure (known limitation)
+ 
+-### Open Defects (revisão de código 2026-11-29)
++### Open Defects (código do GitHub `0a9fbab`, revisão 2026-11-29)
++
++Os 4 itens de `escrow_core` estão corrigidos no código local, segundo o STATUS. Esse código não está publicado no GitHub [VERIFICAR].
+ - **Alta** `contracts/escrow_core/src/lib.rs:215-224` — `release()` não grava `Released` nem `settled = true`; o deal pode ser liquidado de novo
+ - **Alta** `contracts/escrow_core/src/lib.rs:433-440` — `get_deal()` lê `persistent["deals"]`, nunca escrito; sempre falha
+ - **Alta** `contracts/escrow_core/src/lib.rs:519-521` — `buyer_refund` negativo quando `split_bps + fee_bps > 10000`; o contrato paga mais que o valor do deal
+@@ -68,7 +70,7 @@
+ ---
+ 
+ ## Confidence: ~60%
+-Infraestrutura existe, testada localmente e redeployada na Futurenet. Os testes passam, mas não cobrem os 5 defeitos Altos acima. Pendências: corrigir os defeitos e redeployar, CI verde, verificação dos eventos na rede, E2E de fluxo completo, auditoria externa.
++Infraestrutura existe, testada localmente e redeployada na Futurenet. Os testes passam, mas não cobrem os 5 defeitos Altos acima. Pendências: publicar no GitHub o código corrigido que já está deployado, liberar um token da Futurenet, criar um deal real on-chain, corrigir o frontend, CI verde, verificação dos eventos na rede, E2E de fluxo completo, auditoria externa.
+ 
+ ---
+ 
+--- original/README.md
++++ corrigido/README.md
+@@ -4,9 +4,10 @@
+ 
+ # Mandacaru — Composable Escrow with Arbitration
+ 
+-> **Status:** ✅ **100% Complete — Operational on Futurenet** | Contracts: **not audited** | All core defects fixed | Do not use with real funds  
++> **Status:** Deployed on Futurenet (wired and locked; no deal created yet) | Contracts: **not audited** | Core defects fixed in local code — não publicado no GitHub [VERIFICAR] | Do not use with real funds  
++> **⚠️ Código-fonte x deploy:** os contratos deployados (IDs abaixo) expõem `__constructor`, `set_admin_config`, `lock_wiring` e `expire_dispute`. O código no GitHub (`main` @ `0a9fbab`) não tem nada disso e ainda tem os defeitos Altos (release, get_deal, buyer_refund, auth em create_deal, frontend sem `prepareTransaction`). Publique o código que gerou o deploy para que ele possa ser conferido.  
+ > **Last Updated:** 2026-11-29  
+-> **Test Coverage:** 58 contract tests (32 unit + 16 integration + 10 property) | Frontend: 38 Vitest | E2E: 14 Playwright (11 pass, 3 skip)  
++> **Test Coverage:** 58 contract tests (32 unit + 16 integration + 10 property) no código local, não publicado no GitHub [VERIFICAR]. No GitHub: 55 (29 unit + 16 + 10) | Frontend: 38 Vitest | E2E: 14 Playwright (11 pass, 3 skip no local [VERIFICAR]; no GitHub, a última execução deu 10 pass, 1 fail, 3 skip)  
+ > **Frontend:** React 19 + TypeScript + Vite, Playwright E2E, Vitest unit tests  
+ > **Data Layer:** Soroban RPC event filtering + in-memory cache (TTL 30s, auto-invalidation on mutation)
+ 
+@@ -418,6 +419,8 @@
+ 
+ ### Wiring Steps (`postDeploy` in `caatinga.config.ts`, 5 steps)
+ 
++> Vale para o `caatinga.config.ts` local, não publicado no GitHub [VERIFICAR]. O config do GitHub tem 9 hooks: 4 `initialize` e 5 de fiação, sem `__constructor`.
++
+ 1. `receipt_token.set_minter(escrow_core)` — only escrow mints/burns receipts
+ 2. `reputation.add_writer(escrow_core)` — escrow writes reputation
+ 3. `reputation.add_writer(arbiter_court)` — court writes reputation
+@@ -439,7 +442,7 @@
+ ### Run Tests
+ 
+ ```bash
+-# All contract tests (58: 32 unit + 16 integration + 10 property)
++# All contract tests (58 no código local, não publicado no GitHub [VERIFICAR]; GitHub @ 0a9fbab: 55 = 29 unit + 16 integration + 10 property)
+ # .cargo/config.toml pins target to wasm32v1-none; without --target x86_64-unknown-linux-gnu, cargo test fails (E0463, no std)
+ cargo test --workspace --lib --target x86_64-unknown-linux-gnu
+ cargo test -p mandacaru-integration-tests --test integration --target x86_64-unknown-linux-gnu
+@@ -455,6 +458,8 @@
+ 
+ ### Quality Gates (estado em 2026-11-29)
+ 
++> Resultados do código local que gerou o deploy, não publicado no GitHub [VERIFICAR]. No código do GitHub (`0a9fbab`), `cargo fmt --check` e `cargo clippy -D warnings` falham e `cargo test` roda 55 testes.
++
+ ```bash
+ cargo fmt --all --check                      # ✅ passes
+ cargo clippy --workspace --exclude mandacaru-fuzz --all-targets \
+@@ -546,12 +551,12 @@
+ 
+ | Threat | Mitigation | Status |
+ |--------|------------|--------|
+-| Fund theft (auth failure, double settle) | Terminal states, `settled` flag, auth matrix | ✅ Fixed: `release()` writes `Released` + `settled` before `settle()`; double-release/release→expire tests pass |
+-| Malicious arbiter | Admin-managed allowlist; deterministic assignment excludes parties; documented limitation v1 | ✅ Filtering + deduplication in `add_arbiter` |
+-| Admin compromise | Multisig admin via `AdminConfig` + `set_admin_config` (threshold) in escrow_core & arbiter_court; `pause()` blocks `create_deal` + `fund` | ✅ Implemented |
+-| Hostile token | Token allowlist via `set_token_allowed` (admin); no token allowed in `postDeploy` | ✅ Manual config required |
++| Fund theft (auth failure, double settle) | Terminal states, `settled` flag, auth matrix | ✅ Fixed no código local, não publicado no GitHub [VERIFICAR]: `release()` writes `Released` + `settled` before `settle()`; double-release/release→expire tests pass. No GitHub: aberto (`escrow_core/src/lib.rs:215-224`) |
++| Malicious arbiter | Admin-managed allowlist; deterministic assignment excludes parties; documented limitation v1 | ✅ Filtering + deduplication in `add_arbiter` (não publicado no GitHub [VERIFICAR]) |
++| Admin compromise | Multisig admin via `AdminConfig` + `set_admin_config` (threshold) in escrow_core & arbiter_court; `pause()` blocks `create_deal` + `fund` | ⚠️ Implementado (não publicado no GitHub [VERIFICAR]), mas on-chain `admin_cfg` = 1 signer, threshold 1 (igual ao admin): na prática uma chave só |
++| Hostile token | Token allowlist via `set_token_allowed` (admin); no token allowed in `postDeploy` | ❌ On-chain o token liberado é o USDC da Testnet (`CDLZFC3S…`), que não existe na Futurenet. Libere um token da Futurenet |
+ | Wiring tampering | `__constructor` atomic init (no front-running); `lock_wiring` in escrow_core & arbiter_court; `bind_*` check lock | ✅ `lock_wiring` executado; `wlocked = true` confirmado on-chain em escrow_core e arbiter_court (sem getter público; leitura via `stellar contract read`) |
+-| TTL expiration | `extend_deal_ttl` helper uses `expires_at` (min 5000, max 4M ledgers); called on every read/write | ✅ Implemented |
++| TTL expiration | `extend_deal_ttl` helper uses `expires_at` (min 5000, max 4M ledgers); called on every read/write | ✅ Implemented (não publicado no GitHub [VERIFICAR]; no GitHub só `extend_ttl(100, 200)` em 3 funções) |
+ 
+ ### Known Limitations (v1)
+ 
+@@ -573,7 +578,7 @@
+ | escrow_core (unit) | 20 | ✅ Pass |
+ | integration (multi-contract) | 16 | ✅ Pass |
+ | property (proptest) | 10 | ✅ Pass |
+-| **Total Contracts** | **58** | **58/58 pass (2026-11-29)** |
++| **Total Contracts** | **58** | **58/58 pass (2026-11-29, local, não publicado no GitHub [VERIFICAR]; GitHub: 55/55, escrow_core unit = 17)** |
+ | Frontend Vitest | 38 | ✅ Pass |
+ | Playwright E2E | 14 (3 skipped) | 11 pass, 3 skip (os 3 skips são placeholders `test.describe.skip` sem asserção de fluxo real) |
+ 
+@@ -598,7 +603,18 @@
+ 
+ ## Contracts (Futurenet — geração (c))
+ 
+-Redeploy com novos IDs via `futurenet-deployer` sobre a base `a48c688`. Wiring: 9/9 hooks do `postDeploy` + `lock_wiring` (escrow_core e arbiter_court) + smoke (4 reads `version = 1`).
++Redeploy com novos IDs via `futurenet-deployer` sobre a base `a48c688` (commit ausente no GitHub [VERIFICAR]). Wiring: hooks do `postDeploy` + `lock_wiring` (escrow_core e arbiter_court) + smoke (4 reads `version = 1`).
++
++Conferido on-chain em 2026-11-29 (leitura RPC na Futurenet, sem transação):
++
++- Os 4 WASM hashes batem com o código instalado on-chain.
++- A interface deployada tem `__constructor`, `set_admin_config`, `lock_wiring` e `expire_dispute`. Nada disso existe no código do GitHub (`main` @ `0a9fbab`), que ainda usa `initialize`. O código que gerou o deploy não foi publicado no GitHub [VERIFICAR]. O commit `a48c688` citado no README não existe no remoto.
++- `wlocked = true` em escrow_core e arbiter_court. arbiter_court tem 1 árbitro, `dtimeout = 86400` e `ewindow = 3600`.
++- `admin_cfg` tem `threshold = 1` e um único signer, igual ao `admin`. Na prática é uma chave só, não multisig.
++- `atokens` lista `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` (USDC da **Testnet**). Esse contrato não existe na Futurenet, então `create_deal`/`fund` não funcionam com o token liberado hoje.
++- `dcounter = 0`: nenhum deal foi criado. O smoke só lê `version`.
++- Esses IDs não estão em `caatinga.artifacts.json` nem em `app/src/contracts/generated/` do GitHub. Lá ainda aparecem o deploy de 05:18 UTC (`CCYIHD3…`) e o RPC da Testnet.
++
+ 
+ | Contract | Description | Futurenet Contract ID | WASM Hash | Stellar Expert |
+ |----------|-------------|----------------------|-----------|----------------|
+@@ -635,7 +651,7 @@
+ 
+ ## Built for the Caatinga Bounty Challenge
+ 
+-*Deployed on Stellar Futurenet • 58 contract tests + 38 Vitest + 14 Playwright E2E (11 pass, 3 skip) • fmt/clippy/test/deny ok; cargo audit com falhas pendentes • lock_wiring + post-wire config complete*
++*Deployed on Stellar Futurenet • 58 contract tests + 38 Vitest + 14 Playwright E2E (11 pass, 3 skip) no código local, não publicado no GitHub [VERIFICAR] • cargo audit com falhas pendentes • lock_wiring feito; token liberado precisa existir na Futurenet*
+ 
+ ---
+ 
+--- original/STATUS.md
++++ corrigido/STATUS.md
+@@ -4,9 +4,9 @@
+ 
+ ## Deploy atual (Futurenet)
+ 
+-- Código: árvore de trabalho de `fix/revisao-jibso-correcoes` (ainda não commitada no momento do deploy)
++- Código: árvore de trabalho de `fix/revisao-jibso-correcoes` (ainda não commitada no momento do deploy). Em 2026-11-29 esse código não está no GitHub: `main` @ `0a9fbab` não tem `__constructor`, `set_admin_config`, `lock_wiring` nem `expire_dispute` [VERIFICAR]. O README cita a base `a48c688`, que também não está no remoto.
+ - Deploy com `futurenet-deployer` via `ctg deploy --force --no-wire`, depois `ctg wire` (9 hooks) e `ctg smoke`
+-- Fonte da verdade: `caatinga.artifacts.json`
++- Fonte da verdade: `caatinga.artifacts.json` local. O do GitHub ainda lista o deploy de 05:18 UTC (`CCYIHD3…`) e não tem estes IDs.
+ 
+ | Contrato | Contract ID | WASM sha256 |
+ |---|---|---|
+@@ -15,16 +15,29 @@
+ | arbiter_court | `CDDOCIOCZSFJJFSM5LTEULDHGYQFPYHSOWFMGJGT7HQOE74RVV5ERVMG` | `06d8ed38…2d04ec66` |
+ | escrow_core | `CBZDM4LI6QZTFBC2MKNH7BE3KJI5U3TPIZ3FQ2PBAFSSN7SMK4ZBYITZ` | `1f7912bb…b454db` |
+ 
+-Verificação: `wlocked = true` em `escrow_core` e `arbiter_court` (`stellar contract read --output json`). Smoke: 4 leituras `version` = `1`. Os IDs anteriores (geração anterior) estão no `history` de `caatinga.artifacts.json`.
++Verificação: `wlocked = true` em `escrow_core` e `arbiter_court` (`stellar contract read --output json`). Smoke: 4 leituras `version` = `1`. Os IDs anteriores (geração anterior: `CBNHM4…`, `CDPAAC…`, `CD7IZD…`, `CB4NZI…`) estão no `history` do `caatinga.artifacts.json` local, não no do GitHub [VERIFICAR].
++
++Conferido on-chain em 2026-11-29 (leitura RPC na Futurenet, sem transação):
++
++- Os 4 WASM hashes batem com o código instalado on-chain.
++- A interface deployada tem `__constructor`, `set_admin_config`, `lock_wiring` e `expire_dispute`. Nada disso existe no código do GitHub (`main` @ `0a9fbab`), que ainda usa `initialize`. O código que gerou o deploy não foi publicado no GitHub [VERIFICAR]. O commit `a48c688` citado no README não existe no remoto.
++- `wlocked = true` em escrow_core e arbiter_court. arbiter_court tem 1 árbitro, `dtimeout = 86400` e `ewindow = 3600`.
++- `admin_cfg` tem `threshold = 1` e um único signer, igual ao `admin`. Na prática é uma chave só, não multisig.
++- `atokens` lista `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` (USDC da **Testnet**). Esse contrato não existe na Futurenet, então `create_deal`/`fund` não funcionam com o token liberado hoje.
++- `dcounter = 0`: nenhum deal foi criado. O smoke só lê `version`.
++- Esses IDs não estão em `caatinga.artifacts.json` nem em `app/src/contracts/generated/` do GitHub. Lá ainda aparecem o deploy de 05:18 UTC (`CCYIHD3…`) e o RPC da Testnet.
++
+ 
+ ## Concluído
+ 
++Todos os itens abaixo valem para o código local, não publicado no GitHub [VERIFICAR]. No código do GitHub, os defeitos de `release`, `get_deal`, `buyer_refund` e `create_deal` continuam abertos.
++
+ - `lock_wiring` confirmado on-chain em `escrow_core` e `arbiter_court`.
+ - Smoke ampliado (parcial): os 4 `version` validam `equals "1"`.
+ - `unwrap()` de produção eliminados em `escrow_core` (`EscrowError` + `panic_with_error!`). Restam apenas em módulos de teste.
+ - Regra de split unificada (opção A): `split_bps` incide sobre `amount_after_fee` e exige `split_bps <= 10000`. `buyer_refund` é o restante por subtração e nunca fica negativo. Teste: `test_resolve_full_split_after_fee_succeeds`. Já está no deploy atual.
+ - `get_deal` em `escrow_core` usa `expect` com extensão de TTL (chave inexistente gera erro `DealNotFound`).
+-- `release()` grava `DealState::Released` antes de `settle`.
++- `release()` grava `DealState::Released` antes de `settle`. O README diz que também grava `settled`; confirmar no código [VERIFICAR].
+ - `create_deal` exige `buyer.require_auth()`.
+ - `caatinga.config.ts`: `constructor` → `deployArgs` (o schema do ctg 3.14.0 descartava `constructor`); escape `\` nos hooks com IDs `C...`.
+ - Testes Rust (usar `--target x86_64-unknown-linux-gnu`): escrow_core 20/20, arbiter_court 5/5, receipt_token 3/3, reputation 4/4, integração 16/16, propriedades 10/10.
+@@ -32,16 +45,19 @@
+ 
+ ## Pendente
+ 
++0. **Publicar o código** que gerou o deploy (branch `fix/revisao-jibso-correcoes`), junto com `caatinga.artifacts.json` e `app/src/contracts/generated/` regenerados. Sem isso, as correções não podem ser conferidas.
++0. **Token liberado errado:** on-chain, `atokens` = USDC da Testnet (`CDLZFC3S…`), que não existe na Futurenet. Rodar `set_token_allowed` com um token da Futurenet e ajustar `VITE_USDC_TOKEN`.
++0. **Nenhum deal on-chain** (`dcounter = 0`). Falta um fluxo real create → fund → deliver → release na Futurenet.
+ 1. **Smoke sem leituras `reachable`** de `get_case`/`get_deal` (sem casos na Futurenet).
+ 2. **`ctg wire` não é idempotente** após `lock_wiring`; redeploy exige `--force` e novos IDs.
+-3. **`initialize` no-op** em `escrow_core` (~56).
++3. **`initialize` no-op** em `escrow_core` (~56) no código local [VERIFICAR]. Continua exposto on-chain nos 4 contratos, ao lado de `__constructor`.
+ 4. **`receipt_token`** sem `transfer_from`/`burn_from`.
+ 5. **`submit_evidence`** sem verificação de auth (não confirmado).
+ 6. **`parseDealFromScVal`** chama `obj.id()` em `scValToNative` (ANALISE #16); validar no frontend com carteira conectada.
+ 7. **UI de disputa** (`DisputeFlow.tsx`) aceita `split_bps` de 0 a 10000 sem exibir o cálculo da opção A (split sobre `amount − fee`, `buyer_refund` por subtração). Não usa a regra antiga, mas não explica o valor final ao árbitro.
+ 8. **Lint**: 8 avisos. fmt/clippy/CI divergentes.
+ 9. **`@stellar/stellar-sdk`**: app usa 16.0.1 (`app/package.json` e `node_modules`). O `ctg` 3.14.0 avisa que 17.4.0 é mais nova que a última versão testada (16.0.1); não há upgrade pendente no app.
+-10. **Antes de mainnet**: auditoria externa (mínimo 2 para contratos críticos) e multisig de admin.
++10. **Antes de mainnet**: auditoria externa (mínimo 2 para contratos críticos) e multisig de admin real. Hoje `admin_cfg` on-chain tem 1 signer e threshold 1.
+ 11. **`MANDACARU-FRONTEND.md`** reescrito para o frontend atual (React 19, Vite 8, regra de split opção A). Não substitui a leitura do código quando houver divergência.
+ 
+ ## Documentação
+--- original/task_plan.md
++++ corrigido/task_plan.md
+@@ -1,6 +1,6 @@
+ # Mandacaru - Plano de Execução
+ 
+-> **Atualizado:** 2026-11-29 | **Status Geral:** **Protótipo** — escopo implementado, defeitos Altos abertos (ver Fase 1.6)
++> **Atualizado:** 2026-11-29 | **Status Geral:** **Protótipo** — escopo implementado, defeitos Altos abertos no GitHub (ver Fase 1.6); correções só no código local, não publicado no GitHub [VERIFICAR]
+ 
+ ## Fase 0: Setup Inicial COMPLETA
+ - [x] 0.1 Criar estrutura de diretórios do repositório
+@@ -15,7 +15,7 @@
+ - [x] 1.3 `arbiter_court` - Tribunal de arbitragem (5 testes)
+ - [x] 1.4 `escrow_core` - Core do escrow (máquina de estados) (17 testes)
+ - [x] 1.5 Testes unitários + negativos de autorização (matriz 7.3) - **55 testes totais passando** (29 unit + 16 integração + 10 property)
+-- [ ] 1.6 Corrigir defeitos Altos da revisão de 2026-11-29: `release()` sem gravar estado (`escrow_core/src/lib.rs:215-224`); `get_deal()` lendo storage errada (`:433-440`); `buyer_refund` negativo com `split_bps + fee_bps > 10000` (`:519-521`); `create_deal` sem `buyer.require_auth()` e deals em storage instance (`:91-153`)
++- [ ] 1.6 Corrigir defeitos Altos da revisão de 2026-11-29 (feito no código local e deployado na geração (c); falta publicar no GitHub [VERIFICAR]): `release()` sem gravar estado (`escrow_core/src/lib.rs:215-224`); `get_deal()` lendo storage errada (`:433-440`); `buyer_refund` negativo com `split_bps + fee_bps > 10000` (`:519-521`); `create_deal` sem `buyer.require_auth()` e deals em storage instance (`:91-153`)
+ 
+ ## Fase 2: Caatinga - Deploy e Fiação COMPLETA (Futurenet)
+ - [x] 2.1 `caatinga.config.ts` com dependências e wire steps
+@@ -23,7 +23,7 @@
+ - [x] 2.3 `ctg wire --network futurenet` → `ctg status` (**não** idempotente: a reexecução falha no `initialize`; fiação reaplicada via `ctg invoke`)
+ - [x] 2.4 `ctg smoke --network futurenet`
+ - **Contratos deployados:** 4 contratos com IDs e WASM hashes confirmados
+-- **Fiação (deploy de 2026-11-29 05:18 UTC):** 9 de 9 passos do `caatinga.config.ts` aplicados via `ctg invoke` (4 `initialize` + 5 calls de fiação, incluindo 2× `reputation.add_writer`) [VERIFICAR on-chain]. `lock_wiring` não está no config e não foi executado (`wlocked = false` em `escrow_core` e `arbiter_court`). `set_token_allowed` e `add_arbiter` também não estão no config.
++- **Fiação (geração (c), 2026-11-29, código local não publicado no GitHub [VERIFICAR]):** hooks do `postDeploy` + `lock_wiring` manual. Conferido on-chain: `wlocked = true` em `escrow_core` e `arbiter_court`, 1 árbitro, token liberado = USDC da Testnet (inexistente na Futurenet), `dcounter = 0`, `admin_cfg` 1-de-1. `caatinga.artifacts.json` do GitHub ainda lista o deploy de 05:18 UTC.
+ 
+ ## Fase 3: QA - Quality Gates MAIORIA COMPLETA
+ - [x] 3.1 Testes de invariantes (I1-I7) com proptest - **Implementados em tests/property_tests.rs**
+@@ -85,7 +85,9 @@
+ 
+ ## Próximos Passos Imediatos (Ordem de Prioridade)
+ 
+-0. **Defeitos Altos do escrow_core e do frontend** - corrigir, testar e redeployar (Fase 1.6) *(bloqueia o resto)*
++0. **Publicar o código deployado** - push da branch local com as correções, `caatinga.artifacts.json` e bindings regenerados *(bloqueia a conferência)*
++0. **Token e fluxo real na Futurenet** - `set_token_allowed` com token da Futurenet, depois um deal create → fund → deliver → release
++0. **Defeitos Altos do frontend** - `prepareTransaction`, conta real como source, rede configurável (Fase 1.6) *(bloqueia o resto)*
+ 1. **Video Demo** - Gravar seguindo roteiro ARCHITECTURE MANDACARU.md §11.1 *(execução manual - fora do escopo código)*
+ 2. **Security Review** - Checklist em docs/SECURITY_REVIEW.md *(revisão externa - fora do escopo código)*
+ 3. **Mobile Testing** - Validar responsividade em dispositivos reais *(teste manual - fora do escopo código)*

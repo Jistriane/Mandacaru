@@ -9,6 +9,7 @@ export interface Case {
   arbiter: string;
   buyer: string;
   deal_id: Buffer;
+  dispute_deadline: bigint;
   evidence_window_end: bigint;
   seller: string;
   split_bps: number | null;

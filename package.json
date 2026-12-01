@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "build": "ctg build",
-    "deploy": "ctg deploy --network futurenet --source deployer",
-    "wire": "ctg wire --network futurenet --source deployer",
+    "deploy": "ctg deploy --network futurenet --source futurenet-deployer",
+    "wire": "ctg wire --network futurenet --source futurenet-deployer",
     "status": "ctg status --network futurenet",
     "smoke": "ctg smoke --network futurenet",
-    "doctor": "ctg doctor --network futurenet --source deployer"
+    "doctor": "ctg doctor --network futurenet --source futurenet-deployer"
   },
   "devDependencies": {
     "@caatinga/cli": "^3.14.0",

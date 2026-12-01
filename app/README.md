@@ -2,6 +2,8 @@
 
 > React 19 + TypeScript + Vite frontend for the Mandacaru composable escrow dApp on Soroban (Stellar).
 
+As mudanças locais de recibos e aritmética não foram implantadas ou migradas nem revalidadas on-chain; os contratos Futurenet registrados podem divergir.
+
 ## Stack
 
 - **React 19** + **TypeScript** + **Vite 8**
@@ -45,16 +47,16 @@ VITE_RPC_URL=https://rpc-futurenet.stellar.org
 VITE_HORIZON_URL=https://horizon-futurenet.stellar.org
 VITE_NETWORK_PASSPHRASE=Test SDF Future Network ; October 2022
 
-# Contract addresses (populated after caatinga deploy; generation of 2026-11-29 17:05 UTC)
-VITE_ESCROW_CORE=CBH2YX55J4XOGXCRP5D4X2NFO6QF6J5NG4RDM3FORAVD7ZAZREGG2BRD
-VITE_ARBITER_COURT=CAIVT2NOK7U56BJHR5IPIFRF37SHHZFVID2AFTVJSVF5YP6D4GHWWKHT
-VITE_RECEIPT_TOKEN=CDQDDAQSPZ47OERY2MXA4MMKP63EVURKJOYSAW2VH7FUERB752MJODPC
-VITE_REPUTATION=CDG5DMPOPOGK2PJSMI5QKRTPJCRKKTC3SFTUSFXIEOWZKH2534R3BLJ2
+# Contract addresses (populated after caatinga deploy; redeploy Futurenet de 2026-12-01, per caatinga.artifacts.json)
+VITE_ESCROW_CORE=CBXJH4VDOMSFA4CUCWWC6CK5CKXYURQV3OVHOGI2RYSILGHUTTGNGFUF
+VITE_ARBITER_COURT=CBXBP4C5TD4KXDZLMYUR5LYLHMYPSHFWKG2CDI24HG7XUNM4ZO6GA2SR
+VITE_RECEIPT_TOKEN=CDGVMOH4UXN26AWFUPFJSBIXERMPOMZNOGKCQT4SSVR7MENAMUQUSXTL
+VITE_REPUTATION=CBHNQRSZ7QZLUCNZA5LXZOCGXVSDA7HV6HZOREYBUXFQUNBDH7A4ARFM
 
 # WalletConnect Project ID (get from https://cloud.walletconnect.com)
 VITE_WALLETCONNECT_PROJECT_ID=your-walletconnect-project-id
 
-# Token used by the CreateDeal form (default: Futurenet USDC). Must be allowed via escrow_core.set_token_allowed
+# Token used by the Novo escrow form (default: Futurenet XLM SAC). Must be allowed via escrow_core.set_token_allowed
 VITE_USDC_TOKEN=
 
 # Testnet configuration (uncomment to use Testnet instead)
@@ -75,7 +77,7 @@ npm run dev
 # Run unit tests
 npm run test:run
 
-# Run E2E tests (o Playwright sobe o dev server em :5173; rode `npx playwright install chromium` na primeira vez)
+# Run E2E tests (servidor dedicado em 127.0.0.1:5198; rode `npx playwright install chromium` na primeira vez)
 npm run test:e2e
 
 # Build for production
@@ -89,37 +91,59 @@ npm run lint
 
 ### Implemented Flows (UI)
 
-Os fluxos abaixo existem na UI e nos testes com mocks. Contra a rede, o envio de transações ainda não funciona (ver "Known Limitations").
+As ações abaixo têm suporte na UI ou nos helpers, conforme indicado; a cobertura com mocks é parcial. Os fluxos completos com carteira Futurenet e vendedor ainda precisam de validação.
 
 1. **Wallet Connection** - Connect via Stellar Wallets Kit (Freighter, Albedo, WalletConnect)
 2. **Create Deal** - Buyer creates escrow deal with seller, token, amount, expiry
-3. **Fund Deal** - Buyer funds the deal (transfers tokens to escrow; mints receipt token to seller)
+3. **Fund Deal** - No código local, transfere tokens ao escrow e cunha recibos históricos pelo valor bruto para vendedor e comprador; falha em qualquer mint reverte o `fund`.
 4. **Mark Delivered** - Seller marks delivery (não mexe no recibo)
-5. **Release** - Buyer releases funds to seller (burns receipt, transfers tokens)
+5. **Release** - Buyer releases funds to seller; no código local não altera recibos.
 6. **Dispute** - Só o buyer abre disputa (cria case no arbiter court)
-7. **Evidence** - Qualquer conta pode chamar `submit_evidence`; o hash não é gravado on-chain
-8. **Ruling** - Arbiter rules with split_bps (0-10000), após o fim da janela de evidência
-9. **Resolve** - Court resolves deal per ruling (splits funds, updates reputation)
-10. **Expire** - Anyone can expire deal after expiry timestamp
-11. **Reputation** - não implementado na UI (só texto na landing page)
-12. **Receipt Balance** - não implementado na UI
+7. **Evidence** - Comprador ou vendedor pode enviar hash opcional até o fim da janela inclusive; o hash é emitido em evento, não gravado na storage do caso. O card `Disputed` oferece **Ver disputa** à carteira conectada; o Tribunal também abre caso por ID.
+8. **Ruling** - O árbitro designado pode decidir sem enviar evidência, após a janela e até o deadline inclusive. O modal consulta o caso e horário do último ledger periodicamente e antes da ação; o contrato verifica novamente. `split_bps` de 0–10000 incide sobre o líquido após taxa, com truncamento inteiro e restante para o comprador.
+9. **Resolve** - A decisão do tribunal aciona a resolução no contrato; não há ação independente de resolve na UI.
+10. **Cancel / Expire** - O comprador pode cancelar deal `Created`. A UI oferece `expire` para deal elegível após prazo pelo relógio local; o contrato verifica o ledger. Após o deadline, qualquer carteira conectada pode expirar disputa aberta no modal: usa o último ledger e relê antes da ação; a decisão é 0 bps para o vendedor. Cancelamento e expiração da disputa aguardam confirmação e atualizam dados.
+11. **Reputation** - consulta de contadores por endereço
+12. **Receipt Balance** - consulta de saldo por endereço
 
 ### Components
 
 | Component | Description |
 |-----------|-------------|
-| `CreateDeal` | Form to create new escrow deals with validation |
+| `Novo` (`/novo`) | Wizard de 4 passos para criar escrows com validação |
 | `DealCard` | Display deal state, actions based on user role/state |
-| `DisputeFlow` | Modal for evidence submission and arbiter ruling |
+| `DisputeFlow` | Modal de evidência/decisão acessível pelo card ou Tribunal |
 | `ErrorBoundary` | React error boundary with fallback UI |
 | `WalletProvider` | Stellar Wallets Kit integration context |
+
+Rotas: `/` (`Painel`), `/novo`, `/tribunal`, `/recibos`, `/reputacao` e `/deals/:id` (`DealNaoEncontrado`, que consulta e exibe o deal quando encontrado). `DisputeFlow` é modal, não rota.
 
 ### Contract Integration
 
 Located in `src/lib/contracts.ts`:
 - Helpers escritos à mão para os 4 contratos. Os bindings gerados em `src/contracts/generated/` não são importados.
 - RPC simulation and transaction submission
-- `getDealsForUser` e `getCaseIdByDealId` usam filtro de eventos (`DealCreated`, `CaseOpened`) via RPC, com `startLedger: 0` e `limit: 100`
+- Transações usam conta Horizon, `simulateTransaction`, `assembleTransaction` com a simulação, assinatura e polling do RPC. `createDeal` usa o ID do retorno confirmado, não da simulação.
+- Sem indexador, `getDealsForUser` e `getCaseIdByDealId` consultam eventos desde `getHealth().oldestLedger`, em páginas de até 200; eventos fora da retenção não aparecem. O Tribunal varre IDs 0–49 e pode interromper em erro ou leitura indisponível.
+- Com indexador opt-in, Painel e Tribunal descobrem IDs por eventos persistidos e leem estado atual no RPC. O card consulta `/cases` pelo deal e verifica o caso no RPC; pode abri-lo com aviso mesmo com cobertura parcial ou atraso. Ausência no índice não prova inexistência; o Tribunal permite consulta direta por ID. Sem índice, o card consulta eventos RPC. Falhas do índice não fazem fallback silencioso.
+- `Novo` valida chaves públicas G distintas, carteira do comprador, valor positivo com até 7 casas e limite i128, e prazo inteiro de 1–365 dias baseado no relógio local. Prévia da taxa efetiva e do líquido indisponível; token configurado, decimais não consultados.
+
+### Indexador opcional
+
+Veja [instruções completas](../README.md#executar-o-indexador-opcional). Node 22 usa `node:sqlite` experimental. No ambiente do serviço configure `RPC_URL`, `NETWORK_PASSPHRASE`, `ESCROW_CONTRACT`, `COURT_CONTRACT`, `ORIGIN_LEDGER` e `INDEXER_DB`; `START_LEDGER` é opcional. Para `--serve`, configure também `INDEXER_POLL_MS` e `INDEXER_PORT`. Origem deve ser limite inferior conhecido da criação de ambos os contratos; use SQLite local em disco persistente.
+
+```bash
+# Em app/, após configurar o ambiente:
+node indexer/indexer.mjs          # uma coleta
+node indexer/indexer.mjs --serve  # serviço em 127.0.0.1
+node --test indexer/*.test.mjs
+```
+
+Em `.env.local`, habilite `VITE_INDEXER_ENABLED=true` e defina `INDEXER_DEV_PROXY_PORT` igual à porta do serviço; reinicie o Vite. O proxy de desenvolvimento usa apenas loopback e remove `/__indexer`. Na produção, compile com a flag e configure proxy reverso no mesmo domínio de `/__indexer/*` para os caminhos sem prefixo no serviço local. Não exponha o serviço diretamente nem inclua credenciais em `VITE_*`.
+
+O índice sinaliza início tardio e lacunas de retenção e informa cobertura até um ledger: eventos mais recentes podem faltar, e eventos já fora da retenção não são recuperados. Mesmo cobertura desde a origem depende da origem correta. A API limita páginas a 100 e offset a 10000; a UI rejeita listagem truncada, cobertura inconsistente e IDs de caso fora do inteiro seguro JavaScript. O estado atual vem do RPC, não do SQLite.
+
+No código local, `release`, refund e `resolve` não alteram os recibos; cancelamento antes de `fund` não cunha. `burn_from` permite queima voluntária com allowance. Recibos agregam unidades brutas de tokens diversos sem conversão de decimais ou identificação do token; saldo e oferta não comprovam custódia atual. Taxa e split preservam truncamento inteiro sem overflow intermediário da multiplicação por bps. A multisig escolhida é a da conta Stellar admin, ainda não configurada nem verificada; `AdminConfig` não impõe threshold.
 
 ## Testing
 
@@ -129,11 +153,7 @@ Located in `src/lib/contracts.ts`:
 npm run test:run
 ```
 
-**Current coverage: 37 tests passing**
-- `contracts.test.ts` - 5 tests (contract client helpers)
-- `CreateDeal.test.tsx` - 9 tests (form validation, submission)
-- `DealCard.test.tsx` - 16 tests (state display, actions, errors)
-- `DisputeFlow.test.tsx` - 7 tests (evidence form, validation, loading)
+**Validação atual por outro executor, com Node 22.23.5:** `npm run test:run` 130/130; `node --test indexer/*.test.mjs` 17/17. `npm run lint` passou sem avisos e `npm run build` passou com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental. Registro anterior: 129 Vitest e 17 testes Node do indexador.
 
 ### E2E Tests (Playwright)
 
@@ -141,15 +161,24 @@ npm run test:run
 npm run test:e2e
 ```
 
-**Current status (2026-11-29):** 14 testes em 6 arquivos; 3 são placeholders em `describe.skip`. Resultado local: 10 pass, 1 fail (`happy-path.spec.ts:31`, mensagem "invalid seller address" não aparece), 3 skip.
-- `create-deal.spec.ts` (5), `deal-card.spec.ts` (2), `dispute-flow.spec.ts` (2) - landing page e formulário
-- `happy-path.spec.ts` (3) - formulário com carteira mock; criação/fund/release não são exercitados
-- `dispute-flow-e2e.spec.ts`, `expiry-flow.spec.ts` - placeholders (skip)
+**Validação atual por outro executor:** suite padrão 21/21 e isolada 7/7. Registro anterior: 21 padrão e 7 isolados. A padrão usa localhost dedicado (`127.0.0.1:5198`), RPC e Horizon `.invalid` e fixture que bloqueia tráfego externo. E2E usam mocks locais e não provam transações reais.
 
-**Pending E2E implementation:**
+```bash
+npx playwright test --config e2e/isolated.config.ts
+```
+
+O executor relatou `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado; fmt check e build offline do escrow com Stellar CLI passaram. Não houve deploy, migração ou revalidação on-chain das mudanças locais. CI remoto, transações com carteiras reais e auditoria externa permanecem pendentes.
+- `create-deal.spec.ts` — título e etapas da página `/novo`, sem carteira
+- `deal-card.spec.ts` — comportamento sem carteira
+- `happy-path.spec.ts` — cards e tentativas de ações com RPC mockado; não comprova transações confirmadas
+- `navigation.spec.ts` — navegação e largura das páginas em desktop e celular
+- `dispute-flow-e2e.spec.ts` — fluxos de disputa isolados com requests mockados e envios rejeitados
+- `expiry-flow.spec.ts` — expiração com mocks e envios rejeitados, sem confirmação
+
+**Validação real pendente:**
 - Happy path: Create → Fund → Deliver → Release
 - Dispute flow: Dispute → Evidence → Rule → Resolve
-- Expiry flow: Expire before fund (refund) / Expire after delivered (auto-release)
+- Expiry flow: `Created` cancela sem transferência; `Funded` reembolsa após taxa; `Delivered` libera ao vendedor após taxa.
 
 ## Project Structure
 
@@ -157,7 +186,6 @@ npm run test:e2e
 app/
 ├── src/
 │   ├── components/
-│   │   ├── CreateDeal.tsx      # Deal creation form
 │   │   ├── DealCard.tsx        # Deal display + actions
 │   │   ├── DisputeFlow.tsx     # Dispute evidence/ruling modal
 │   │   ├── ErrorBoundary.tsx   # React error boundary
@@ -165,14 +193,14 @@ app/
 │   ├── lib/
 │   │   ├── contracts.ts        # Contract call helpers (RPC)
 │   │   ├── stellar.ts          # Stellar SDK helpers (sign, simulate, submit)
-│   │   ├── network.ts          # passphrase (fixo em Testnet)
+│   │   ├── network.ts          # rede e RPC configuráveis (padrão Futurenet)
 │   │   ├── e2e.ts              # carteira mock do modo e2e
 │   │   ├── WalletProvider.tsx  # Wallets Kit context
 │   │   └── ProductionWalletProvider.tsx # carteira real (carregada sob demanda)
 │   ├── contracts/generated/    # bindings gerados pelo ctg (não usados pelo app)
 │   ├── types/
 │   │   └── contracts.ts        # TypeScript interfaces for deals, cases, reputation
-│   ├── App.tsx                 # Main app with wallet connection
+│   ├── pages/                  # telas e rotas do frontend
 │   └── main.tsx                # Entry point
 ├── e2e/
 │   ├── *.spec.ts               # Playwright E2E tests
@@ -184,34 +212,31 @@ app/
 └── .oxlintrc.json
 ```
 
-## Accessibility (WCAG AA)
+## Accessibility
 
 - Semantic HTML structure
 - ARIA labels on interactive elements
-- Keyboard navigation support
-- Color contrast compliance
-- Focus indicators
-- Screen reader friendly error messages
+- Há indicadores de foco e mensagens com ARIA em partes da interface.
 
-**Status:** Partial - ErrorBoundary and basic ARIA labels implemented. Full audit pending.
+**Status:** Parcial; auditoria completa de acessibilidade e conformidade WCAG pendente.
 
 ## Known Limitations
 
-1. **Reputação: contadores 16-bit** - Struct `ReputationStats` usa `u32` agora (corrigido overflow 65535)
-2. **Deal ID** - `createDeal` devolve o ID da simulação; o ID real depende do ledger em que a transação entra
-3. **Mobile responsive** - Not fully tested
-4. **E2E tests** - fluxos críticos não cobertos (placeholders em `describe.skip`)
+1. **Reputação** - Os contadores usam `u32`; a consulta real com carteira ainda precisa de validação.
+2. **Deal ID** - `createDeal` usa o retorno da transação confirmada; a recuperação exige que o RPC forneça esse retorno.
+3. **Mobile responsive** - verificado em 390 px nas seis rotas em 2026-12-01; isso não cobre todos os dispositivos ou estados.
+4. **E2E tests** - rodada anterior da suite padrão executada sem namespace de rede; mocks e envios rejeitados não validam transações reais.
 5. **`npm audit`** - 14 vulnerabilidades em dependências de produção (13 high), via `stellar-wallet-kit`/`@reown/appkit` e `axios`
-6. **Receipt token não é SEP-41 completo** - não tem `transfer_from`/`burn_from`
-7. **Admin multisig** - suportado via `AdminConfig` mas default é single-key
-7. **Wiring travada** - `lock_wiring()` executado em `escrow_core` e `arbiter_court` (`wlocked = true` confirmado on-chain em 2026-11-29)
+6. **Receipt token soulbound** - `transfer`/`transfer_from` bloqueados por desenho; `burn_from` com allowance
+7. **Admin** - `AdminConfig` armazena signers/threshold, mas `check_admin_auth` usa `admin.require_auth()` sem lê-los; multisig nativa Stellar depende da configuração da conta e é distinta.
+8. **Wiring travada** - `wlocked = true` foi registrado on-chain para geração anterior; releitura da geração atual pendente.
 
 ### Corrigidos (2026-11-29)
 - ~~Rede fixa em Testnet~~ → Configurável via `VITE_NETWORK`, `VITE_RPC_URL`, etc.
-- ~~Envio de transações quebrado~~ → `signAndSubmitHelper` usa `prepareTransaction`, conta real, polling
+- ~~Envio de transações quebrado~~ → hoje `signAndSubmitHelper` usa `simulateTransaction` e `assembleTransaction`, conta real e polling; validação real pendente
 - ~~`getDeal` falha~~ → Corrigido: lê `persistent` com chave `(deal, deal_id)` + TTL
-- ~~`getDealsForUser` vazio~~ → Funcionando (eventos + `get_deal` corrigido)
-- ~~Parse deal quebrado~~ → Corrigido: usa campos (`obj.id`) + enum via `Object.keys()`
+- ~~`getDealsForUser` vazio~~ → código usa eventos + `get_deal`; histórico é limitado pela retenção do RPC e leitura real ainda precisa de validação
+- ~~Parse deal quebrado~~ → usa campos (`obj.id`) e decodifica o enum Soroban como vetor
 - ~~Contadores reputação 16-bit~~ → `ReputationStats` com `u32`
 - ~~Dispute sem deadline~~ → `dispute_deadline` + `expire_dispute()` (reembolso padrão)
 - ~~Árbitro podia ser buyer/seller~~ → Filtra partes no sorteio
@@ -220,7 +245,7 @@ app/
 
 The frontend is a static Vite build. Deploy the `dist/` folder to any static hosting (Vercel, Netlify, Cloudflare Pages, GitHub Pages).
 
-Ensure environment variables are set in your hosting platform.
+Ensure environment variables are set at build time. Com índice habilitado, hospedagem estática sozinha não basta: configure o proxy reverso no mesmo domínio conforme acima.
 
 ## Related Documentation
 

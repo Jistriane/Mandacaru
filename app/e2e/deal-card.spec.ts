@@ -1,5 +1,5 @@
 // E2E tests for DealCard interactions
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test.describe('Deal Card Interactions - Landing Page', () => {
   test.beforeEach(async ({ page }) => {

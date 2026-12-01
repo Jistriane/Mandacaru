@@ -14,7 +14,7 @@ use soroban_sdk::{
 use std::vec::Vec as StdVec;
 
 mod mock_token {
-    use soroban_sdk::{contract, contractclient, contractimpl, Address, Env};
+    use soroban_sdk::{contract, contractimpl, Address, Env};
 
     #[contract]
     pub struct MockTokenContract;
@@ -64,31 +64,32 @@ fn setup_escrow(env: &Env) -> (Address, EscrowCoreClient<'_>, Address, Address) 
     let admin = Address::generate(env);
     let treasury = Address::generate(env);
 
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation_client = ReputationClient::new(env, &reputation_id);
-    reputation_client.initialize(&admin);
 
-    let receipt_token_id = env.register(ReceiptTokenContract, ());
-    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
     let name = String::from_str(env, "Mandacaru Receipt");
     let symbol = String::from_str(env, "MREC");
     let decimals = 7_u32;
-    receipt_token_client.initialize(&admin, &name, &symbol, &decimals);
-
-    let escrow_id = env.register(escrow_core::EscrowCoreContract, ());
-    let escrow_client = EscrowCoreClient::new(env, &escrow_id);
-    escrow_client.initialize(
-        &admin,
-        &treasury,
-        &100_u32,
-        &receipt_token_id,
-        &reputation_id,
+    let receipt_token_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
+    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
+    let escrow_id = env.register(
+        escrow_core::EscrowCoreContract,
+        (
+            &admin,
+            &treasury,
+            &100_u32,
+            &receipt_token_id,
+            &reputation_id,
+        ),
     );
+    let escrow_client = EscrowCoreClient::new(env, &escrow_id);
 
     // Setup arbiter court for disputes
-    let arbiter_court_id = env.register(arbiter_court::ArbiterCourtContract, ());
+    let arbiter_court_id = env.register(
+        arbiter_court::ArbiterCourtContract,
+        (&admin, &reputation_id, &3600_u64, &86400_u64),
+    );
     let arbiter_court_client = arbiter_court::ArbiterCourtClient::new(env, &arbiter_court_id);
-    arbiter_court_client.initialize(&admin, &reputation_id, &3600_u64);
     let arbiter = Address::generate(env);
     arbiter_court_client.add_arbiter(&arbiter);
     // Bind court to escrow FIRST - escrow.bind_court internally calls court.bind_escrow

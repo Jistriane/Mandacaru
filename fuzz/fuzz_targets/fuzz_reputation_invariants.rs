@@ -5,10 +5,7 @@ use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use reputation::ReputationClient;
 use reputation::ReputationContract;
-use soroban_sdk::{
-    testutils::{Address as _, Register as _},
-    Address, Env,
-};
+use soroban_sdk::{testutils::Address as _, Address, Env};
 use std::vec::Vec as StdVec;
 
 #[derive(Arbitrary, Debug)]
@@ -23,9 +20,8 @@ fuzz_target!(|ops: StdVec<RepOperation>| {
 
     let admin = Address::generate(&env);
 
-    let rep_id = env.register(ReputationContract, ());
+    let rep_id = env.register(ReputationContract, (&admin,));
     let rep_client = ReputationClient::new(&env, &rep_id);
-    rep_client.initialize(&admin);
 
     let writer = Address::generate(&env);
     let subject = Address::generate(&env);

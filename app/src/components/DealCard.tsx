@@ -1,8 +1,8 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import type { Deal, DealState } from '../types/contracts';
 import { shortAddress, formatAmount } from '../types/contracts';
-import { useWalletContext } from '../lib/WalletProvider';
-import { fundDeal, markDelivered, releaseDeal, disputeDeal, expireDeal, isContractsConfigured } from '../lib/contracts';
+import { useWalletContext } from '../lib/stellar';
+import { fundDeal, cancelDeal, markDelivered, releaseDeal, disputeDeal, expireDeal, isContractsConfigured } from '../lib/contracts';
 import { NETWORK_PASSPHRASE } from '../lib/network';
 
 interface DealCardProps {
@@ -33,10 +33,18 @@ const getStateBadgeClass = (state: DealState) => {
   }
 };
 
-const getStateLabel = (state: DealState) => {
-  const variant = getStateVariant(state);
-  return variant;
+const ROTULOS_ESTADO: Record<keyof DealState, string> = {
+  Created: 'Criado',
+  Funded: 'Financiado',
+  Delivered: 'Entregue',
+  Disputed: 'Em disputa',
+  Released: 'Liberado',
+  Resolved: 'Resolvido',
+  Refunded: 'Reembolsado',
+  Cancelled: 'Cancelado',
 };
+
+const getStateLabel = (state: DealState) => ROTULOS_ESTADO[getStateVariant(state)];
 
 const getActionButtonClass = (action: 'primary' | 'secondary' | 'warning' | 'danger') => {
   switch (action) {
@@ -54,17 +62,26 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
 
   const contractsReady = isContractsConfigured();
 
-  // Stable current time for purity (lint)
-  const currentTimeSec = useMemo(() => Math.floor(Date.now() / 1000), []);
+  // Current time state updated every second to avoid Date.now() impurity in render
+  const [currentTimeSec, setCurrentTimeSec] = useState(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setCurrentTimeSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   const stateVariant = getStateVariant(deal.state);
   const canFund = isBuyer && stateVariant === 'Created';
+  const canCancel = Boolean(address) && address === deal.buyer && isBuyer && stateVariant === 'Created';
   const canDeliver = isSeller && stateVariant === 'Funded';
   const canRelease = isBuyer && stateVariant === 'Delivered';
-  const canDispute = (isBuyer || isSeller) && (stateVariant === 'Funded' || stateVariant === 'Delivered');
+  const canDispute = isBuyer && (stateVariant === 'Funded' || stateVariant === 'Delivered');
+  const canViewDispute = Boolean(address) && stateVariant === 'Disputed';
   const canExpire = useMemo(() =>
-    !deal.settled && Number(deal.expires_at) < currentTimeSec
-  , [deal.settled, deal.expires_at, currentTimeSec]);
+    Boolean(address) && !deal.settled && ['Created', 'Funded', 'Delivered'].includes(stateVariant) && Number(deal.expires_at) <= currentTimeSec
+  , [address, deal.settled, deal.expires_at, currentTimeSec, stateVariant]);
 
   const expiresAtLabel = useMemo(() =>
     new Date(Number(deal.expires_at) * 1000).toLocaleDateString()
@@ -76,7 +93,7 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
 
   const handleContractAction = async (action: string) => {
     if (!contractsReady) {
-      alert('Contracts not configured. Set VITE_* env vars after deploy.');
+      alert('Contratos não configurados. Defina as variáveis VITE_* após o deploy.');
       return;
     }
     onAction(action, deal.id);
@@ -93,6 +110,10 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
         case 'fund':
           await fundDeal(deal.id, signFn, address);
           break;
+        case 'cancel':
+          if (!canCancel) throw new Error('Cancelamento disponível apenas ao comprador do deal criado.');
+          await cancelDeal(deal.id, signFn, address);
+          break;
         case 'deliver':
           await markDelivered(deal.id, signFn, address);
           break;
@@ -107,8 +128,8 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
           break;
       }
     } catch (err) {
-      console.error(`Action ${action} failed:`, err);
-      alert(`Action failed: ${(err as Error).message}`);
+      console.error(`Ação ${action} falhou:`, err);
+      alert(`Falha na ação: ${(err as Error).message}`);
     } finally {
       onAction('done', deal.id);
     }
@@ -122,8 +143,9 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
       className="card card-interactive p-5"
       role="region"
       aria-labelledby={`deal-${deal.id.slice(0, 16)}-title`}
+      data-testid="deal-card"
     >
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-3 flex-wrap">
             <span
@@ -134,11 +156,11 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
             >
               {stateLabel}
             </span>
-            <span className="text-sm font-mono" style={{ color: 'var(--text-tertiary)' }} aria-label={`Deal ID ${deal.id.slice(0, 16)}`}>
+            <span className="text-sm font-mono" style={{ color: 'var(--text-tertiary)' }} aria-label={`ID do deal ${deal.id.slice(0, 16)}`}>
               {deal.id.slice(0, 16)}...
             </span>
             {isExpired && !deal.settled && (
-              <span className="badge badge-error text-xs">Expired</span>
+              <span className="badge badge-error text-xs">Expirado</span>
             )}
             <button
               onClick={() => setExpanded(!expanded)}
@@ -146,28 +168,29 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               aria-expanded={expanded}
               aria-controls={`deal-${deal.id.slice(0, 16)}-details`}
             >
-              {expanded ? 'Hide details' : 'Show details'}
+              {expanded ? 'Ocultar detalhes' : 'Ver detalhes'}
             </button>
           </div>
 
           <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
             <div>
-              <dt className="hint">Buyer</dt>
-              <dd className="font-mono address-badge">{shortAddress(deal.buyer)}{isBuyer && ' (you)'}</dd>
+              <dt className="hint">Comprador</dt>
+              <dd className="font-mono address-badge">{shortAddress(deal.buyer)}{isBuyer && ' (você)'}</dd>
             </div>
             <div>
-              <dt className="hint">Seller</dt>
-              <dd className="font-mono address-badge">{shortAddress(deal.seller)}{isSeller && ' (you)'}</dd>
+              <dt className="hint">Vendedor</dt>
+              <dd className="font-mono address-badge">{shortAddress(deal.seller)}{isSeller && ' (você)'}</dd>
             </div>
             <div>
-              <dt className="hint">Amount</dt>
-              <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>{formatAmount(deal.amount)} USDC</dd>
+              <dt className="hint">Valor</dt>
+              <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>{formatAmount(deal.amount)} (token do deal)</dd>
+              <dd className="hint">Exibido com 7 casas decimais, sem consultar os decimais do token.</dd>
             </div>
             <div>
-              <dt className="hint">Expires</dt>
+              <dt className="hint">Expira em</dt>
               <dd className="font-mono" style={{ color: isExpired && !deal.settled ? 'var(--color-danger)' : 'var(--text-primary)' }}>
                 {expiresAtLabel}
-                {isExpired && !deal.settled && ' (expired)'}
+                {isExpired && !deal.settled && ' (expirado)'}
               </dd>
             </div>
           </dl>
@@ -179,16 +202,16 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               style={{ backgroundColor: 'var(--bg-secondary)' }}
             >
               <div><dt className="hint">Token</dt> <dd className="font-mono ml-1">{shortAddress(deal.token)}</dd></div>
-              <div><dt className="hint">Court</dt> <dd className="font-mono ml-1">{deal.court ? shortAddress(deal.court) : 'Not bound'}</dd></div>
-              <div><dt className="hint">Settled</dt> <dd className="ml-1">{deal.settled ? 'Yes' : 'No'}</dd></div>
-              {deal.split_bps && (
-                <div><dt className="hint">Split</dt> <dd className="ml-1">{deal.split_bps / 100}%</dd></div>
+              <div><dt className="hint">Tribunal</dt> <dd className="font-mono ml-1">{deal.court ? shortAddress(deal.court) : 'Não vinculado'}</dd></div>
+              <div><dt className="hint">Liquidado</dt> <dd className="ml-1">{deal.settled ? 'Sim' : 'Não'}</dd></div>
+              {deal.split_bps !== null && (
+                <div><dt className="hint">Divisão</dt> <dd className="ml-1">{deal.split_bps / 100}%</dd></div>
               )}
             </div>
           )}
         </div>
 
-        <div className="flex flex-col gap-2 shrink-0" role="group" aria-label="Deal actions">
+        <div className="flex flex-col gap-2 shrink-0" role="group" aria-label="Ações do deal">
           {canFund && (
             <button
               onClick={() => handleContractAction('fund')}
@@ -199,11 +222,22 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               {isLoading ? (
                 <>
                   <span className="spinner" aria-hidden="true"></span>
-                  Funding...
+                  Financiando...
                 </>
               ) : (
-                'Fund Deal'
+                'Financiar deal'
               )}
+            </button>
+          )}
+          {canCancel && (
+            <button
+              type="button"
+              onClick={() => handleContractAction('cancel')}
+              disabled={isLoading}
+              className={getActionButtonClass('danger')}
+              aria-busy={isLoading}
+            >
+              {isLoading ? 'Cancelando...' : 'Cancelar deal'}
             </button>
           )}
           {canDeliver && (
@@ -216,10 +250,10 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               {isLoading ? (
                 <>
                   <span className="spinner" aria-hidden="true"></span>
-                  Delivering...
+                  Registrando entrega...
                 </>
               ) : (
-                'Mark Delivered'
+                'Marcar como entregue'
               )}
             </button>
           )}
@@ -233,14 +267,14 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               {isLoading ? (
                 <>
                   <span className="spinner" aria-hidden="true"></span>
-                  Releasing...
+                  Liberando...
                 </>
               ) : (
-                'Release Funds'
+                'Liberar fundos'
               )}
             </button>
           )}
-          {canDispute && !canRelease && !canDeliver && (
+          {canDispute && (
             <button
               onClick={() => handleContractAction('dispute')}
               disabled={isLoading}
@@ -250,14 +284,19 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               {isLoading ? (
                 <>
                   <span className="spinner" aria-hidden="true"></span>
-                  Opening...
+                  Abrindo...
                 </>
               ) : (
-                'Open Dispute'
+                'Abrir disputa'
               )}
             </button>
           )}
-          {canExpire && !canFund && !canDeliver && !canRelease && (
+          {canViewDispute && (
+            <button type="button" onClick={() => onAction('evidence', deal.id)} className={getActionButtonClass('secondary')}>
+              Ver disputa
+            </button>
+          )}
+          {canExpire && (
             <button
               onClick={() => handleContractAction('expire')}
               disabled={isLoading}
@@ -267,21 +306,21 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
               {isLoading ? (
                 <>
                   <span className="spinner" aria-hidden="true"></span>
-                  Expiring...
+                  Expirando...
                 </>
               ) : (
-                'Expire Deal'
+                'Expirar deal'
               )}
             </button>
           )}
           {deal.settled && (
             <span className="badge badge-success text-center py-1.5" role="status" aria-live="polite">
-              Settled
+              Liquidado
             </span>
           )}
-          {!canFund && !canDeliver && !canRelease && !canDispute && !canExpire && !deal.settled && (
+          {!canFund && !canDeliver && !canRelease && !canDispute && !canViewDispute && !canExpire && !deal.settled && (
             <span className="badge badge-neutral text-center py-1.5" role="status" aria-live="polite">
-              Waiting
+              Aguardando
             </span>
           )}
         </div>

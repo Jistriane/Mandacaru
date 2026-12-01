@@ -12,7 +12,7 @@ use soroban_sdk::{
 
 // Contract types
 use arbiter_court::ArbiterCourtContract;
-use escrow_core::EscrowCoreContract;
+use escrow_core::{DealState, EscrowCoreContract};
 use receipt_token::ReceiptTokenContract;
 use reputation::ReputationContract;
 
@@ -162,6 +162,7 @@ pub trait MockTokenClientTrait {
 /// Deployed contract addresses and clients
 #[allow(dead_code)]
 struct DeployedContracts {
+    treasury: Address,
     reputation_id: Address,
     reputation: ReputationClient<'static>,
     receipt_token_id: Address,
@@ -182,33 +183,35 @@ fn setup_all_contracts(env: &Env) -> DeployedContracts {
     let fee_bps = 100_u32; // 1% fee
 
     // Deploy Reputation
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation = ReputationClient::new(env, &reputation_id);
-    reputation.initialize(&admin);
 
     // Deploy ReceiptToken
-    let receipt_token_id = env.register(ReceiptTokenContract, ());
-    let receipt_token = ReceiptTokenClient::new(env, &receipt_token_id);
     let name = String::from_str(env, "Mandacaru Receipt");
     let symbol = String::from_str(env, "MDR");
     let decimals = 18_u32;
-    receipt_token.initialize(&admin, &name, &symbol, &decimals);
+    let receipt_token_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
+    let receipt_token = ReceiptTokenClient::new(env, &receipt_token_id);
 
     // Deploy ArbiterCourt
-    let arbiter_court_id = env.register(ArbiterCourtContract, ());
+    let arbiter_court_id = env.register(
+        ArbiterCourtContract,
+        (&admin, &reputation_id, &3600_u64, &86400_u64),
+    );
     let arbiter_court = ArbiterCourtClient::new(env, &arbiter_court_id);
-    arbiter_court.initialize(&admin, &reputation_id, &3600_u64);
 
     // Deploy EscrowCore
-    let escrow_core_id = env.register(EscrowCoreContract, ());
-    let escrow_core = EscrowCoreClient::new(env, &escrow_core_id);
-    escrow_core.initialize(
-        &admin,
-        &treasury,
-        &fee_bps,
-        &receipt_token_id,
-        &reputation_id,
+    let escrow_core_id = env.register(
+        EscrowCoreContract,
+        (
+            &admin,
+            &treasury,
+            &fee_bps,
+            &receipt_token_id,
+            &reputation_id,
+        ),
     );
+    let escrow_core = EscrowCoreClient::new(env, &escrow_core_id);
 
     // Deploy Mock Token for testing
     let test_token_id = mock_token::MockTokenContract.register(
@@ -242,6 +245,9 @@ fn setup_all_contracts(env: &Env) -> DeployedContracts {
     // 5. Bind court to escrow
     escrow_core.bind_court(&arbiter_court_id);
 
+    // 5b. Bind escrow to court (bidirectional wiring)
+    arbiter_court.bind_escrow(&escrow_core_id);
+
     // 6. Lock wiring on both
     arbiter_court.lock_wiring();
     escrow_core.lock_wiring();
@@ -250,6 +256,7 @@ fn setup_all_contracts(env: &Env) -> DeployedContracts {
     escrow_core.set_token_allowed(&test_token_id, &true);
 
     DeployedContracts {
+        treasury,
         reputation_id,
         reputation,
         receipt_token_id,
@@ -331,9 +338,12 @@ fn test_happy_path_create_fund_deliver_release() {
     assert_eq!(buyer_completed, 1);
     assert_eq!(seller_completed, 1);
 
-    // 6. Verify receipt token burned after release (seller received payment)
+    // Both gross receipts survive release.
     let receipt_balance = contracts.receipt_token.balance(&seller);
-    assert_eq!(receipt_balance, 0);
+    assert_eq!(receipt_balance, amount);
+    assert_eq!(contracts.receipt_token.balance(&buyer), amount);
+    assert_eq!(contracts.test_token.balance(&seller), 990);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
 }
 
 #[test]
@@ -368,7 +378,8 @@ fn test_happy_path_with_arbiter() {
     assert_eq!(seller_completed, 1);
 
     let receipt_balance = contracts.receipt_token.balance(&seller);
-    assert_eq!(receipt_balance, 0);
+    assert_eq!(receipt_balance, amount);
+    assert_eq!(contracts.receipt_token.balance(&buyer), amount);
 }
 
 // ============================================================================
@@ -423,11 +434,14 @@ fn test_dispute_flow_full_resolution() {
     assert_eq!(buyer_won, 1);
     assert_eq!(seller_lost, 1);
 
-    // Verify receipt tokens: buyer gets amount minus fee (1% = 10)
+    // Receipts reflect gross funding, not the ruling.
     let buyer_receipt = contracts.receipt_token.balance(&buyer);
     let seller_receipt = contracts.receipt_token.balance(&seller);
-    assert_eq!(buyer_receipt, amount - 10); // 1000 - 10 fee = 990
-    assert_eq!(seller_receipt, 0);
+    assert_eq!(buyer_receipt, amount);
+    assert_eq!(seller_receipt, amount);
+    assert_eq!(contracts.test_token.balance(&buyer), 9990);
+    assert_eq!(contracts.test_token.balance(&seller), 0);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
 }
 
 #[test]
@@ -479,9 +493,11 @@ fn test_dispute_flow_split_ruling() {
 
     let buyer_receipt = contracts.receipt_token.balance(&buyer);
     let seller_receipt = contracts.receipt_token.balance(&seller);
-    // 50% to seller = 500, 1% fee = 10, buyer gets 490
-    assert_eq!(buyer_receipt, 490);
-    assert_eq!(seller_receipt, 500);
+    assert_eq!(buyer_receipt, amount);
+    assert_eq!(seller_receipt, amount);
+    assert_eq!(contracts.test_token.balance(&buyer), 9495);
+    assert_eq!(contracts.test_token.balance(&seller), 495);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
 }
 
 // ============================================================================
@@ -517,6 +533,7 @@ fn test_expiry_created_deal() {
     // We can't directly check state, but we can verify no reputation change
     let (buyer_completed, _, _, _) = contracts.reputation.get(&buyer);
     assert_eq!(buyer_completed, 0);
+    assert_eq!(contracts.receipt_token.total_supply(), 0);
 }
 
 #[test]
@@ -548,9 +565,12 @@ fn test_expiry_funded_deal() {
     advance_time(&env, 3600 + 1);
     contracts.escrow_core.expire(&deal_id);
 
-    // Verify refund: receipt token should be burned/minted back to buyer
+    // Refund leaves the gross receipts intact.
     let receipt_balance = contracts.receipt_token.balance(&buyer);
     assert_eq!(receipt_balance, amount);
+    assert_eq!(contracts.receipt_token.balance(&seller), amount);
+    assert_eq!(contracts.test_token.balance(&buyer), 9990);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
 }
 
 #[test]
@@ -587,9 +607,11 @@ fn test_expiry_delivered_deal() {
     let (seller_completed, _, _, _) = contracts.reputation.get(&seller);
     assert_eq!(seller_completed, 1);
 
-    // Receipt burned after settlement
     let receipt_balance = contracts.receipt_token.balance(&seller);
-    assert_eq!(receipt_balance, 0);
+    assert_eq!(receipt_balance, amount);
+    assert_eq!(contracts.receipt_token.balance(&buyer), amount);
+    assert_eq!(contracts.test_token.balance(&seller), 990);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
 }
 
 // ============================================================================
@@ -624,6 +646,9 @@ fn test_cancel_by_buyer_before_funding() {
     let (seller_completed, _, _, _) = contracts.reputation.get(&seller);
     assert_eq!(buyer_completed, 0);
     assert_eq!(seller_completed, 0);
+    assert_eq!(contracts.receipt_token.total_supply(), 0);
+    assert_eq!(contracts.receipt_token.balance(&buyer), 0);
+    assert_eq!(contracts.receipt_token.balance(&seller), 0);
 }
 
 #[test]
@@ -805,6 +830,9 @@ fn test_reputation_multiple_deals_accumulate() {
     let (seller_completed, _, _, _) = contracts.reputation.get(&seller);
     assert_eq!(buyer_completed, 3);
     assert_eq!(seller_completed, 3);
+    assert_eq!(contracts.receipt_token.balance(&buyer), 6000);
+    assert_eq!(contracts.receipt_token.balance(&seller), 6000);
+    assert_eq!(contracts.receipt_token.total_supply(), 12000);
 }
 
 // ============================================================================
@@ -837,16 +865,18 @@ fn test_receipt_token_minted_on_fund() {
     );
     fund_deal(&contracts.escrow_core, &deal_id);
 
-    // Receipt token minted to seller on fund
+    // Both receipts are minted at fund, in the existing units.
     let receipt_balance = contracts.receipt_token.balance(&seller);
     assert_eq!(receipt_balance, amount);
+    assert_eq!(contracts.receipt_token.balance(&buyer), amount);
+    assert_eq!(contracts.receipt_token.decimals(), 18);
 
     let total_supply = contracts.receipt_token.total_supply();
-    assert_eq!(total_supply, amount);
+    assert_eq!(total_supply, 2 * amount);
 }
 
 #[test]
-fn test_receipt_token_adjusted_on_resolve() {
+fn test_receipt_token_unchanged_on_resolve() {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -878,15 +908,14 @@ fn test_receipt_token_adjusted_on_resolve() {
 
     let buyer_receipt = contracts.receipt_token.balance(&buyer);
     let seller_receipt = contracts.receipt_token.balance(&seller);
-    // 60% to seller = 600, 40% to buyer = 400 (minus 1% fee = 10)
-    // seller_share = 1000 * 6000 / 10000 = 600
-    // fee = 1000 * 100 / 10000 = 10
-    // buyer_refund = 1000 - 10 - 600 = 390
-    assert_eq!(buyer_receipt, 390);
-    assert_eq!(seller_receipt, 600);
+    assert_eq!(buyer_receipt, amount);
+    assert_eq!(seller_receipt, amount);
+    assert_eq!(contracts.test_token.balance(&buyer), 9396);
+    assert_eq!(contracts.test_token.balance(&seller), 594);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
 
     let total_supply = contracts.receipt_token.total_supply();
-    assert_eq!(total_supply, 990); // 390 + 600 (fee not minted as receipt)
+    assert_eq!(total_supply, 2 * amount);
 }
 
 #[test]
@@ -920,7 +949,316 @@ fn test_receipt_token_refund_on_expire() {
 
     let receipt_balance = contracts.receipt_token.balance(&buyer);
     assert_eq!(receipt_balance, amount);
+    assert_eq!(contracts.receipt_token.balance(&seller), amount);
 
     let total_supply = contracts.receipt_token.total_supply();
-    assert_eq!(total_supply, amount);
+    assert_eq!(total_supply, 2 * amount);
+}
+
+#[test]
+fn test_full_seller_ruling_keeps_gross_receipts_and_payments() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contracts = setup_all_contracts(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
+    contracts.test_token.mint(&buyer, &1000);
+    let id = create_deal(
+        &contracts.escrow_core,
+        &buyer,
+        &seller,
+        &contracts.test_token_id,
+        1000,
+        86400,
+    );
+    contracts.escrow_core.fund(&id);
+    contracts.escrow_core.dispute(&id);
+    contracts.escrow_core.resolve(&id, &10000);
+    assert_eq!(contracts.test_token.balance(&buyer), 0);
+    assert_eq!(contracts.test_token.balance(&seller), 990);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
+    assert_eq!(contracts.receipt_token.balance(&buyer), 1000);
+    assert_eq!(contracts.receipt_token.balance(&seller), 1000);
+    assert_eq!(contracts.reputation.get(&buyer), (0, 1, 0, 1));
+    assert_eq!(contracts.reputation.get(&seller), (0, 1, 1, 0));
+}
+
+#[test]
+fn test_fund_second_mint_overflow_rolls_back_everything() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contracts = setup_all_contracts(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
+    let amount = i128::MAX / 2 + 1;
+    contracts.test_token.mint(&buyer, &amount);
+    let id = create_deal(
+        &contracts.escrow_core,
+        &buyer,
+        &seller,
+        &contracts.test_token_id,
+        amount,
+        86400,
+    );
+    let before = contracts.escrow_core.get_deal(&id);
+    assert!(contracts.escrow_core.try_fund(&id).is_err());
+    assert_eq!(contracts.escrow_core.get_deal(&id), before);
+    assert_eq!(before.state, DealState::Created);
+    assert_eq!(contracts.test_token.balance(&buyer), amount);
+    assert_eq!(contracts.test_token.balance(&contracts.escrow_core_id), 0);
+    assert_eq!(contracts.receipt_token.balance(&seller), 0);
+    assert_eq!(contracts.receipt_token.balance(&buyer), 0);
+    assert_eq!(contracts.receipt_token.total_supply(), 0);
+}
+
+#[test]
+fn test_fund_at_supply_limit_then_overflow_preserves_prior_receipts() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contracts = setup_all_contracts(&env);
+    // A single address can occupy both roles, so both mints affect its balance.
+    let party = Address::generate(&env);
+    let amount = i128::MAX / 2;
+    contracts.test_token.mint(&party, &(amount + 1));
+    let first = create_deal(
+        &contracts.escrow_core,
+        &party,
+        &party,
+        &contracts.test_token_id,
+        amount,
+        86400,
+    );
+    contracts.escrow_core.fund(&first);
+    assert_eq!(contracts.receipt_token.balance(&party), i128::MAX - 1);
+    assert_eq!(contracts.receipt_token.total_supply(), i128::MAX - 1);
+    let second = create_deal(
+        &contracts.escrow_core,
+        &party,
+        &party,
+        &contracts.test_token_id,
+        1,
+        86400,
+    );
+    assert!(contracts.escrow_core.try_fund(&second).is_err());
+    assert_eq!(
+        contracts.escrow_core.get_deal(&second).state,
+        DealState::Created
+    );
+    assert_eq!(contracts.test_token.balance(&party), 1);
+    assert_eq!(
+        contracts.test_token.balance(&contracts.escrow_core_id),
+        amount
+    );
+    assert_eq!(contracts.receipt_token.balance(&party), i128::MAX - 1);
+    assert_eq!(contracts.receipt_token.total_supply(), i128::MAX - 1);
+}
+
+#[test]
+fn test_refund_after_voluntary_burn_and_supply_near_limit() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contracts = setup_all_contracts(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
+    let spender = Address::generate(&env);
+    contracts.test_token.mint(&buyer, &1000);
+    let id = create_deal(
+        &contracts.escrow_core,
+        &buyer,
+        &seller,
+        &contracts.test_token_id,
+        1000,
+        3600,
+    );
+    contracts.escrow_core.fund(&id);
+    contracts.receipt_token.approve(&seller, &spender, &1000);
+    contracts.receipt_token.burn_from(&spender, &seller, &1000);
+    // Fill the remaining supply; a late receipt mint would now overflow.
+    let extra_holder = Address::generate(&env);
+    contracts.receipt_token.set_minter(&spender);
+    contracts
+        .receipt_token
+        .mint(&extra_holder, &(i128::MAX - 1000));
+    contracts
+        .receipt_token
+        .set_minter(&contracts.escrow_core_id);
+    assert_eq!(contracts.receipt_token.total_supply(), i128::MAX);
+    env.ledger().set_timestamp(3600);
+    contracts.escrow_core.expire(&id);
+    assert_eq!(
+        contracts.escrow_core.get_deal(&id).state,
+        DealState::Refunded
+    );
+    assert_eq!(contracts.test_token.balance(&buyer), 990);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 10);
+    assert_eq!(contracts.receipt_token.balance(&seller), 0);
+    assert_eq!(contracts.receipt_token.balance(&buyer), 1000);
+    assert_eq!(contracts.receipt_token.total_supply(), i128::MAX);
+}
+
+#[test]
+fn test_voluntary_burn_does_not_block_release_or_split() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contracts = setup_all_contracts(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
+    let spender = Address::generate(&env);
+    contracts.test_token.mint(&buyer, &2000);
+    let first = create_deal(
+        &contracts.escrow_core,
+        &buyer,
+        &seller,
+        &contracts.test_token_id,
+        1000,
+        86400,
+    );
+    let second = create_deal(
+        &contracts.escrow_core,
+        &buyer,
+        &seller,
+        &contracts.test_token_id,
+        1000,
+        86400,
+    );
+    contracts.escrow_core.fund(&first);
+    contracts.escrow_core.fund(&second);
+    contracts.receipt_token.approve(&seller, &spender, &2000);
+    contracts.receipt_token.burn_from(&spender, &seller, &2000);
+    contracts.receipt_token.approve(&buyer, &spender, &500);
+    contracts.receipt_token.burn_from(&spender, &buyer, &500);
+    contracts.escrow_core.mark_delivered(&first);
+    contracts.escrow_core.release(&first);
+    contracts.escrow_core.dispute(&second);
+    contracts.escrow_core.resolve(&second, &5000);
+    assert_eq!(contracts.test_token.balance(&seller), 1485);
+    assert_eq!(contracts.test_token.balance(&buyer), 495);
+    assert_eq!(contracts.test_token.balance(&contracts.treasury), 20);
+    assert_eq!(contracts.receipt_token.balance(&seller), 0);
+    assert_eq!(contracts.receipt_token.balance(&buyer), 1500);
+    assert_eq!(contracts.receipt_token.total_supply(), 1500);
+}
+
+// Use the actual receipt contract and Stellar asset balances, not the no-op
+// token used by escrow's unit tests. U256 provides an independent wide oracle.
+fn assert_large_settlement(amount: i128, fee_bps: u32, split_bps: u32, path: u32) {
+    use soroban_sdk::{token, U256};
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let treasury = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
+    let reputation_id = env.register(ReputationContract, (&admin,));
+    let reputation = ReputationClient::new(&env, &reputation_id);
+    let receipt_id = env.register(
+        ReceiptTokenContract,
+        (
+            &admin,
+            &String::from_str(&env, "Receipt"),
+            &String::from_str(&env, "R"),
+            &18_u32,
+        ),
+    );
+    let receipt = ReceiptTokenClient::new(&env, &receipt_id);
+    let court_id = env.register(
+        ArbiterCourtContract,
+        (&admin, &reputation_id, &3600_u64, &86400_u64),
+    );
+    let court = ArbiterCourtClient::new(&env, &court_id);
+    let escrow_id = env.register(
+        EscrowCoreContract,
+        (&admin, &treasury, &fee_bps, &receipt_id, &reputation_id),
+    );
+    let escrow = EscrowCoreClient::new(&env, &escrow_id);
+    let token_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let token = token::Client::new(&env, &token_id);
+    let token_admin = token::StellarAssetClient::new(&env, &token_id);
+
+    reputation.add_writer(&court_id);
+    reputation.add_writer(&escrow_id);
+    receipt.set_minter(&escrow_id);
+    court.add_arbiter(&Address::generate(&env));
+    escrow.bind_court(&court_id);
+    court.bind_escrow(&escrow_id);
+    escrow.set_token_allowed(&token_id, &true);
+    token_admin.mint(&buyer, &amount);
+
+    let expiry = env.ledger().timestamp() + 86400;
+    let id = escrow.create_deal(&buyer, &seller, &token_id, &amount, &expiry);
+    escrow.fund(&id);
+    assert_eq!(token.balance(&buyer), 0);
+    assert_eq!(token.balance(&escrow_id), amount);
+    assert_eq!(receipt.balance(&buyer), amount);
+    assert_eq!(receipt.balance(&seller), amount);
+    assert_eq!(receipt.total_supply(), amount * 2);
+
+    let state = match path {
+        0 => {
+            escrow.mark_delivered(&id);
+            escrow.release(&id);
+            DealState::Released
+        }
+        1 => {
+            env.ledger().set_timestamp(expiry);
+            escrow.expire(&id);
+            DealState::Refunded
+        }
+        2 => {
+            escrow.dispute(&id);
+            escrow.resolve(&id, &split_bps);
+            DealState::Resolved
+        }
+        3 => {
+            escrow.mark_delivered(&id);
+            env.ledger().set_timestamp(expiry);
+            escrow.expire(&id);
+            DealState::Released
+        }
+        _ => panic!("invalid test path"),
+    };
+
+    let calculate = |value: i128, bps: u32| -> i128 {
+        U256::from_u128(&env, value as u128)
+            .mul(&U256::from_u32(&env, bps))
+            .div(&U256::from_u32(&env, 10_000))
+            .to_u128()
+            .unwrap() as i128
+    };
+    let fee = calculate(amount, fee_bps);
+    let net = amount - fee;
+    let seller_share = match path {
+        0 | 3 => net,
+        1 => 0,
+        2 => calculate(net, split_bps),
+        _ => unreachable!(),
+    };
+    let buyer_share = net - seller_share;
+    let deal = escrow.get_deal(&id);
+    assert_eq!(deal.state, state);
+    assert!(deal.settled);
+    assert_eq!(token.balance(&buyer), buyer_share);
+    assert_eq!(token.balance(&seller), seller_share);
+    assert_eq!(token.balance(&treasury), fee);
+    assert_eq!(token.balance(&escrow_id), 0);
+    assert_eq!(receipt.balance(&buyer), amount);
+    assert_eq!(receipt.balance(&seller), amount);
+    assert_eq!(receipt.total_supply(), amount * 2);
+}
+
+#[test]
+fn test_settlement_bps_boundaries_with_real_balances() {
+    for amount in [1, 101, 10_001, i128::MAX / 2] {
+        for fee in [0, 100, 10_000] {
+            for path in [0, 1, 3] {
+                assert_large_settlement(amount, fee, 0, path);
+            }
+            for split in [0, 100, 3333, 10_000] {
+                assert_large_settlement(amount, fee, split, 2);
+            }
+        }
+    }
 }

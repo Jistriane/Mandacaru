@@ -31,6 +31,7 @@ export interface Case {
   amount: string;
   arbiter: string;
   evidence_window_end: string;
+  dispute_deadline: string;
   status: 'Open' | 'Ruled';
   split_bps: number | null;
 }
@@ -72,6 +73,8 @@ export const CONTRACTS = {
 } as const;
 
 // Token config
+// Fallback da Futurenet: XLM nativo via SAC (token permitido em escrow_core).
+// Em outra rede, defina VITE_USDC_TOKEN.
 export const TOKENS = {
-  usdc: import.meta.env.VITE_USDC_TOKEN || 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC', // Testnet USDC
+  usdc: import.meta.env.VITE_USDC_TOKEN || 'CB64D3G7SM2RTH6JSGG34DDTFTQ5CFDKVDZJZSODMCX4NJ2HV2KN7OHT',
 } as const;

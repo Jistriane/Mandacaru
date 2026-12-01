@@ -15,7 +15,7 @@ use reputation::ReputationContract;
 
 // Contract clients (public traits exported by each contract)
 use arbiter_court::ArbiterCourtClient;
-use escrow_core::EscrowCoreClient;
+use escrow_core::{DealState, EscrowCoreClient};
 use receipt_token::ReceiptTokenClient;
 use reputation::ReputationClient;
 
@@ -28,28 +28,28 @@ fn setup_escrow(env: &Env) -> (Address, EscrowCoreClient<'_>, Address, Address) 
     let treasury = Address::generate(env);
 
     // Deploy Reputation
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation_client = ReputationClient::new(env, &reputation_id);
-    reputation_client.initialize(&admin);
 
     // Deploy ReceiptToken
-    let receipt_token_id = env.register(ReceiptTokenContract, ());
-    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
     let name = String::from_str(env, "Mandacaru Receipt");
     let symbol = String::from_str(env, "MREC");
     let decimals = 7_u32;
-    receipt_token_client.initialize(&admin, &name, &symbol, &decimals);
+    let receipt_token_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
+    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
 
     // Deploy EscrowCore
-    let escrow_id = env.register(escrow_core::EscrowCoreContract, ());
-    let escrow_client = EscrowCoreClient::new(env, &escrow_id);
-    escrow_client.initialize(
-        &admin,
-        &treasury,
-        &100_u32,
-        &receipt_token_id,
-        &reputation_id,
+    let escrow_id = env.register(
+        escrow_core::EscrowCoreContract,
+        (
+            &admin,
+            &treasury,
+            &100_u32,
+            &receipt_token_id,
+            &reputation_id,
+        ),
     );
+    let escrow_client = EscrowCoreClient::new(env, &escrow_id);
 
     // Set escrow as minter for receipt token
     receipt_token_client.set_minter(&escrow_id);
@@ -65,6 +65,7 @@ fn setup_escrow(env: &Env) -> (Address, EscrowCoreClient<'_>, Address, Address) 
 }
 
 // Mock token for testing
+#[allow(dead_code, unused_variables)]
 mod mock_token {
     use soroban_sdk::{contract, contractclient, contractimpl, Address, Env};
 
@@ -103,9 +104,8 @@ fn setup_receipt_token(env: &Env) -> (Address, ReceiptTokenClient<'_>) {
     let symbol = String::from_str(env, "MREC");
     let decimals = 7_u32;
 
-    let receipt_id = env.register(ReceiptTokenContract, ());
+    let receipt_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
     let receipt_client = ReceiptTokenClient::new(env, &receipt_id);
-    receipt_client.initialize(&admin, &name, &symbol, &decimals);
 
     (admin, receipt_client)
 }
@@ -113,9 +113,8 @@ fn setup_receipt_token(env: &Env) -> (Address, ReceiptTokenClient<'_>) {
 fn setup_reputation(env: &Env) -> (Address, ReputationClient<'_>) {
     let admin = Address::generate(env);
 
-    let rep_id = env.register(ReputationContract, ());
+    let rep_id = env.register(ReputationContract, (&admin,));
     let rep_client = ReputationClient::new(env, &rep_id);
-    rep_client.initialize(&admin);
 
     (admin, rep_client)
 }
@@ -125,10 +124,18 @@ fn setup_arbiter_court(env: &Env) -> (Address, ArbiterCourtClient<'_>) {
     let admin = Address::generate(env);
     let reputation = Address::generate(env);
     let evidence_window_secs = 48 * 3600; // 48 hours
+    let dispute_timeout_secs = 24 * 3600; // 24 hours
 
-    let court_id = env.register(arbiter_court::ArbiterCourtContract, ());
+    let court_id = env.register(
+        arbiter_court::ArbiterCourtContract,
+        (
+            &admin,
+            &reputation,
+            &evidence_window_secs,
+            &dispute_timeout_secs,
+        ),
+    );
     let court_client = ArbiterCourtClient::new(env, &court_id);
-    court_client.initialize(&admin, &reputation, &evidence_window_secs);
 
     (admin, court_client)
 }
@@ -182,17 +189,24 @@ fn prop_cancel_only_in_created_state() -> Result<(), TestCaseError> {
         let env = Env::default();
         env.mock_all_auths();
 
-        let (_admin, escrow_client, token, _receipt_token_id) = setup_escrow(&env);
+        let (_admin, escrow_client, token, receipt_token_id) = setup_escrow(&env);
         let buyer = Address::generate(&env);
         let seller = Address::generate(&env);
 
         let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &amount, &expires_at);
 
-        // Cancel should work in Created state
-        escrow_client.cancel(&deal_id);
+        let before = escrow_client.get_deal(&deal_id);
+        prop_assert_eq!(&before.state, &DealState::Created);
 
-        // Verify cancel succeeded
-        prop_assert!(true, "Cancel in Created state works");
+        escrow_client.cancel(&deal_id);
+        let receipt_client = ReceiptTokenClient::new(&env, &receipt_token_id);
+        prop_assert_eq!(receipt_client.total_supply(), 0);
+
+        let mut expected = before;
+        expected.state = DealState::Cancelled;
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), expected.clone());
+        prop_assert!(escrow_client.try_cancel(&deal_id).is_err());
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), expected);
     });
     Ok(())
 }
@@ -203,18 +217,23 @@ fn prop_cancel_fails_after_fund() -> Result<(), TestCaseError> {
         let env = Env::default();
         env.mock_all_auths();
 
-        let (_admin, escrow_client, token, _receipt_token_id) = setup_escrow(&env);
+        let (_admin, escrow_client, token, receipt_token_id) = setup_escrow(&env);
         let buyer = Address::generate(&env);
         let seller = Address::generate(&env);
 
         let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &amount, &expires_at);
 
-        // Fund the deal - should succeed
         escrow_client.fund(&deal_id);
 
-        // Cancel after fund would fail (panic in real usage)
-        // We verify the fund succeeded
-        prop_assert!(true, "Fund succeeds, cancel would fail after fund");
+        let funded = escrow_client.get_deal(&deal_id);
+        prop_assert_eq!(&funded.state, &DealState::Funded);
+        let receipt_client = ReceiptTokenClient::new(&env, &receipt_token_id);
+        prop_assert_eq!(receipt_client.balance(&seller), amount);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount);
+        prop_assert!(escrow_client.try_cancel(&deal_id).is_err());
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), funded);
+        prop_assert_eq!(receipt_client.balance(&seller), amount);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount);
     });
     Ok(())
 }
@@ -256,14 +275,21 @@ fn prop_expire_after_timestamp() -> Result<(), TestCaseError> {
 
         let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &amount, &expires_at);
 
-        // Advance ledger past expiry
-        env.ledger().set_timestamp(expires_at + 1);
+        let before = escrow_client.get_deal(&deal_id);
+        prop_assert_eq!(&before.state, &DealState::Created);
+        prop_assert!(escrow_client.try_expire(&deal_id).is_err());
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), before.clone());
 
-        // Expire should work
+        // Expiry is allowed at the exact expiration timestamp.
+        env.ledger().set_timestamp(expires_at);
         escrow_client.expire(&deal_id);
 
-        // Expire again would panic - verify first expire succeeded
-        prop_assert!(true, "Expire after timestamp works");
+        let mut expected = before;
+        expected.state = DealState::Cancelled;
+        expected.settled = true;
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), expected.clone());
+        prop_assert!(escrow_client.try_expire(&deal_id).is_err());
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), expected);
     });
     Ok(())
 }
@@ -432,33 +458,43 @@ fn setup_all_contracts(
     let arbiter = Address::generate(env);
 
     // Deploy Reputation
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation_client = ReputationClient::new(env, &reputation_id);
-    reputation_client.initialize(&admin);
+    // initialize is no-op, __constructor does the work
 
     // Deploy ReceiptToken
-    let receipt_token_id = env.register(ReceiptTokenContract, ());
-    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
     let name = String::from_str(env, "Mandacaru Receipt");
     let symbol = String::from_str(env, "MREC");
     let decimals = 7_u32;
-    receipt_token_client.initialize(&admin, &name, &symbol, &decimals);
+    let receipt_token_id = env.register(ReceiptTokenContract, (&admin, &name, &symbol, &decimals));
+    let receipt_token_client = ReceiptTokenClient::new(env, &receipt_token_id);
 
     // Deploy ArbiterCourt
-    let arbiter_court_id = env.register(ArbiterCourtContract, ());
+    let evidence_window_secs = 3600_u64;
+    let dispute_timeout_secs = 86400_u64;
+    let arbiter_court_id = env.register(
+        ArbiterCourtContract,
+        (
+            &admin,
+            &reputation_id,
+            &evidence_window_secs,
+            &dispute_timeout_secs,
+        ),
+    );
     let arbiter_court_client = ArbiterCourtClient::new(env, &arbiter_court_id);
-    arbiter_court_client.initialize(&admin, &reputation_id, &3600_u64);
 
     // Deploy EscrowCore
-    let escrow_core_id = env.register(escrow_core::EscrowCoreContract, ());
-    let escrow_core_client = EscrowCoreClient::new(env, &escrow_core_id);
-    escrow_core_client.initialize(
-        &admin,
-        &treasury,
-        &100_u32,
-        &receipt_token_id,
-        &reputation_id,
+    let escrow_core_id = env.register(
+        escrow_core::EscrowCoreContract,
+        (
+            &admin,
+            &treasury,
+            &100_u32,
+            &receipt_token_id,
+            &reputation_id,
+        ),
     );
+    let escrow_core_client = EscrowCoreClient::new(env, &escrow_core_id);
 
     // Deploy Mock Token for testing
     let token = mock_token::MockTokenContract.register(env, None, (&admin,));
@@ -530,9 +566,10 @@ fn prop_full_escrow_flow_create_fund_deliver_release() -> Result<(), TestCaseErr
         // 2. Fund deal (buyer sends tokens to escrow)
         escrow_client.fund(&deal_id);
 
-        // Verify receipt minted to seller
+        // Both parties get the gross amount.
         let receipt_balance = receipt_client.balance(&seller);
         prop_assert_eq!(receipt_balance, amount_i128);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount_i128);
 
         // 3. Seller marks delivered
         escrow_client.mark_delivered(&deal_id);
@@ -540,9 +577,10 @@ fn prop_full_escrow_flow_create_fund_deliver_release() -> Result<(), TestCaseErr
         // 4. Buyer releases funds
         escrow_client.release(&deal_id);
 
-        // Verify receipt burned from seller
+        // Settlement leaves receipts untouched.
         let receipt_balance_after = receipt_client.balance(&seller);
-        prop_assert_eq!(receipt_balance_after, 0);
+        prop_assert_eq!(receipt_balance_after, amount_i128);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount_i128);
 
         // Verify reputation updated for both parties
         let (buyer_completed, _, _, _) = reputation_client.get(&buyer);
@@ -591,13 +629,10 @@ fn prop_dispute_flow_full_resolution() -> Result<(), TestCaseError> {
         prop_assert_eq!(buyer_won, 1);
         prop_assert_eq!(seller_lost, 1);
 
-        // Verify receipt tokens: buyer gets amount minus fee (1% = 100 bps)
-        // fee = 100/10000 * amount = amount/100
-        // buyer gets amount - fee
+        // Receipts remain gross regardless of the ruling.
         let buyer_receipt = receipt_client.balance(&buyer);
-        let expected_buyer_receipt = amount - (amount / 100);
-        prop_assert_eq!(buyer_receipt, expected_buyer_receipt);
-        prop_assert_eq!(receipt_client.balance(&seller), 0);
+        prop_assert_eq!(buyer_receipt, amount);
+        prop_assert_eq!(receipt_client.balance(&seller), amount);
     });
     Ok(())
 }
@@ -609,7 +644,7 @@ fn prop_expiry_refund_before_fund() -> Result<(), TestCaseError> {
         env.mock_all_auths();
 
         let (_admin, _treasury, _arbiter, buyer, seller, token,
-             escrow_client, _receipt_client, _reputation_client, _arbiter_court_client) = setup_all_contracts(&env);
+             escrow_client, receipt_client, _reputation_client, _arbiter_court_client) = setup_all_contracts(&env);
 
         let amount_i128 = amount;
         let expires_at_u64 = expires_at;
@@ -620,14 +655,13 @@ fn prop_expiry_refund_before_fund() -> Result<(), TestCaseError> {
         env.ledger().set_timestamp(expires_at_u64 + 1);
         escrow_client.expire(&deal_id);
 
-        // Deal should be cancelled, no reputation change
-        prop_assert!(true, "Expiry before fund cancels deal");
+        prop_assert_eq!(escrow_client.get_deal(&deal_id).state, DealState::Cancelled);
+        prop_assert_eq!(receipt_client.total_supply(), 0);
     });
     Ok(())
 }
 
 #[test]
-#[ignore = "Mock token doesn't fully simulate cross-contract token transfers; integration tests cover this flow"]
 fn prop_expiry_refund_after_fund_no_delivery() -> Result<(), TestCaseError> {
     proptest!(|(amount in 100_i128..1_000_000_000_000_i128, expires_at in 1_u64..365 * 86400)| {
         let env = Env::default();
@@ -652,14 +686,14 @@ fn prop_expiry_refund_after_fund_no_delivery() -> Result<(), TestCaseError> {
         // Expire - should refund buyer (amount minus 1% fee)
         escrow_client.expire(&deal_id);
 
-        // Receipt burned from seller
-        prop_assert_eq!(receipt_client.balance(&seller), 0);
+        prop_assert_eq!(receipt_client.balance(&seller), amount);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount);
 
-        // Reputation: both get Completed
+        // Refund does not record completion.
         let (buyer_completed, _, _, _) = reputation_client.get(&buyer);
         let (seller_completed, _, _, _) = reputation_client.get(&seller);
-        prop_assert_eq!(buyer_completed, 1);
-        prop_assert_eq!(seller_completed, 1);
+        prop_assert_eq!(buyer_completed, 0);
+        prop_assert_eq!(seller_completed, 0);
     });
     Ok(())
 }
@@ -688,21 +722,26 @@ fn prop_expiry_release_after_delivered() -> Result<(), TestCaseError> {
         let (seller_completed, _, _, _) = reputation_client.get(&seller);
         prop_assert_eq!(seller_completed, 1);
 
-        // Receipt should be burned
-        prop_assert_eq!(receipt_client.balance(&seller), 0);
+        prop_assert_eq!(receipt_client.balance(&seller), amount);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount);
     });
     Ok(())
 }
 
 #[test]
-#[ignore = "Mock token doesn't fully simulate cross-contract token transfers; integration tests cover this flow"]
 fn prop_dispute_split_ruling() -> Result<(), TestCaseError> {
-    proptest!(|(_amount in 100_i128..1_000_000_000_000_i128, _expires_at in 100_u64..365 * 86400, _split_bps in 0_u32..10000)| {
+    proptest!(|(amount in 100_i128..1_000_000_000_000_i128, expires_at in 100_u64..365 * 86400, split_bps in 0_u32..=10000)| {
         let env = Env::default();
         env.mock_all_auths();
-
-        // This test is ignored due to mock token limitations
-        prop_assert!(true);
+        let (_admin, _treasury, _arbiter, buyer, seller, token,
+             escrow_client, receipt_client, _reputation_client, _court) = setup_all_contracts(&env);
+        let deal_id = create_test_deal(&escrow_client, &buyer, &seller, &token, amount, expires_at);
+        escrow_client.fund(&deal_id);
+        escrow_client.dispute(&deal_id);
+        escrow_client.resolve(&deal_id, &split_bps);
+        prop_assert_eq!(receipt_client.balance(&buyer), amount);
+        prop_assert_eq!(receipt_client.balance(&seller), amount);
+        prop_assert_eq!(receipt_client.total_supply(), 2 * amount);
     });
     Ok(())
 }
@@ -714,12 +753,14 @@ fn prop_multiple_deals_accumulate_reputation() -> Result<(), TestCaseError> {
         env.mock_all_auths();
 
         let (_admin, _treasury, _arbiter, buyer, seller, token,
-             escrow_client, _receipt_client, reputation_client, _arbiter_court_client) = setup_all_contracts(&env);
+             escrow_client, receipt_client, reputation_client, _arbiter_court_client) = setup_all_contracts(&env);
 
         let expires_at_u64 = expires_at;
         let mut completed_count = 0;
+        let mut gross_total = 0;
 
         for amount in amounts {
+            gross_total += amount;
             let deal_id = create_test_deal(&escrow_client, &buyer, &seller, &token, amount, expires_at_u64);
             escrow_client.fund(&deal_id);
             escrow_client.mark_delivered(&deal_id);
@@ -731,6 +772,9 @@ fn prop_multiple_deals_accumulate_reputation() -> Result<(), TestCaseError> {
         let (seller_completed, _, _, _) = reputation_client.get(&seller);
         prop_assert_eq!(buyer_completed, completed_count);
         prop_assert_eq!(seller_completed, completed_count);
+        prop_assert_eq!(receipt_client.balance(&buyer), gross_total);
+        prop_assert_eq!(receipt_client.balance(&seller), gross_total);
+        prop_assert_eq!(receipt_client.total_supply(), 2 * gross_total);
     });
     Ok(())
 }
@@ -755,9 +799,9 @@ fn prop_fee_calculation_deterministic() -> Result<(), TestCaseError> {
 
         // Fee = 1% (100 bps)
         // After release: seller receives (amount - fee) in payment tokens
-        // Receipt tokens are burned from seller (balance becomes 0)
+        // Receipts remain the gross amount.
         let seller_receipt = receipt_client.balance(&seller);
-        prop_assert_eq!(seller_receipt, 0, "Receipt tokens should be burned after release");
+        prop_assert_eq!(seller_receipt, amount);
     });
     Ok(())
 }

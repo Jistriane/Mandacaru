@@ -57,7 +57,7 @@ jobs:
         run: cargo clippy --workspace --exclude mandacaru-fuzz --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
 
       - name: cargo test (native)
-        run: cargo nextest run --workspace --lib --target x86_64-unknown-linux-gnu
+        run: cargo nextest run --workspace --exclude mandacaru-fuzz --target x86_64-unknown-linux-gnu
 
       - name: cargo test (wasm) - skipped (requires soroban-sdk testutils)
         run: echo "Wasm tests require soroban test environment, skipping in CI"
@@ -131,6 +131,18 @@ jobs:
       - name: Unit Tests (Vitest)
         run: npm run test -- --run
 
+      - name: Indexer Tests (Node)
+        run: node --test indexer/*.test.mjs
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Mocked E2E flows do not validate real wallet transactions.
+      - name: E2E Tests (Playwright)
+        run: |
+          npm run test:e2e -- --reporter=line
+          npx playwright test --config e2e/isolated.config.ts --reporter=line
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -139,7 +151,7 @@ jobs:
           retention-days: 7
 
   # ========================================================================
-  # CONTRACT BUILD: Verify wasm builds are reproducible
+  # CONTRACT BUILD: Build wasm and report hashes
   # ========================================================================
   contract-build:
     name: Contract Build (WASM)
@@ -168,7 +180,7 @@ jobs:
         run: |
           stellar contract build
 
-      - name: Verify wasm hashes
+      - name: Report wasm hashes (no baseline comparison)
         run: |
           echo "WASM Hashes:"
           for f in target/wasm32v1-none/release/*.wasm; do
@@ -203,7 +215,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run property tests (proptest)
-        run: cargo test --workspace --lib property_ --target x86_64-unknown-linux-gnu
+        run: cargo test -p mandacaru-integration-tests --test property_tests --target x86_64-unknown-linux-gnu
 
       - name: Install Rust (nightly for cargo-fuzz)
         uses: dtolnay/rust-toolchain@stable
@@ -222,9 +234,11 @@ jobs:
 
       - name: Run fuzz tests (short)
         run: |
-          for target in $(cargo +nightly fuzz list 2>/dev/null); do
+          targets="$(cargo +nightly fuzz list)"
+          test -n "$targets"
+          for target in $targets; do
             echo "Running fuzz target: $target"
-            timeout 60 cargo +nightly fuzz run $target -- -max_total_time=30 || true
+            timeout 60 cargo +nightly fuzz run "$target" -- -max_total_time=30
           done
 
   # ========================================================================
@@ -252,7 +266,8 @@ jobs:
           if [ "${{ needs.rust-checks.result }}" != "success" ] || \
              [ "${{ needs.secret-scan.result }}" != "success" ] || \
              [ "${{ needs.frontend-checks.result }}" != "success" ] || \
-             [ "${{ needs.contract-build.result }}" != "success" ]; then
+             [ "${{ needs.contract-build.result }}" != "success" ] || \
+             [ "${{ needs.property-fuzz-tests.result }}" != "success" ]; then
             echo "❌ Required jobs failed"
             exit 1
           fi

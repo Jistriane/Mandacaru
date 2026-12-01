@@ -11,7 +11,7 @@ const ProductionWalletTree = lazy(() =>
 export interface WalletContextValue {
   address: string | null;
   connecting: boolean;
-  connect: () => Promise<string>;
+  connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   signTransaction: (xdr: string, options?: { networkPassphrase?: string; accountToSign?: string }) => Promise<{ signedTxXdr: string }>;
 }
@@ -23,14 +23,10 @@ function MockWalletProvider({ children, initialAddress }: {
 }) {
   const [address, setAddress] = useState<string | null>(initialAddress);
 
-  const connect = useCallback(async (): Promise<string> => {
-    if (typeof window === 'undefined') return '';
+  const connect = useCallback(async (): Promise<void> => {
+    if (typeof window === 'undefined') return;
     const stored = localStorage.getItem('wallet-address');
-    if (stored) {
-      setAddress(stored);
-      return stored;
-    }
-    return '';
+    if (stored) setAddress(stored);
   }, []);
 
   const disconnect = useCallback(async () => {
@@ -94,5 +90,3 @@ export function WalletProviderComponent({ children }: { children: ReactNode }) {
   );
 }
 
-// Re-export useWalletContext
-export { useWalletContext } from './stellar';

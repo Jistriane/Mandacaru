@@ -25,7 +25,6 @@
         }
       ]
     ],
-    [],
     [
       [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
@@ -33,7 +32,7 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
-              "function_name": "initialize",
+              "function_name": "__constructor",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
@@ -43,6 +42,9 @@
                 },
                 {
                   "u64": "3600"
+                },
+                {
+                  "u64": "86400"
                 }
               ]
             }
@@ -659,6 +661,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "dispute_deadline"
+                            },
+                            "val": {
+                              "u64": "87400"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "evidence_window_end"
                             },
                             "val": {
@@ -706,6 +716,35 @@
                     },
                     {
                       "key": {
+                        "symbol": "admin_cfg"
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "signers"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "threshold"
+                            },
+                            "val": {
+                              "u32": 1
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "arbiters"
                       },
                       "val": {
@@ -722,6 +761,14 @@
                       },
                       "val": {
                         "u64": "1"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "dtimeout"
+                      },
+                      "val": {
+                        "u64": "86400"
                       }
                     },
                     {

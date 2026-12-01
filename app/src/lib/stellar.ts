@@ -1,6 +1,6 @@
-import { Horizon, TransactionBuilder, BASE_FEE, Transaction } from '@stellar/stellar-sdk';
+import { Horizon, TransactionBuilder, Transaction, BASE_FEE } from '@stellar/stellar-sdk';
 import { getNetworkConfig } from './network';
-import { Server as SorobanRpcServer, Api as SorobanRpcApi } from '@stellar/stellar-sdk/rpc';
+import { Server as SorobanRpcServer, Api as SorobanRpcApi, assembleTransaction } from '@stellar/stellar-sdk/rpc';
 import type { SignTransactionResponse } from 'stellar-wallet-kit';
 import { createContext, useContext } from 'react';
 
@@ -28,7 +28,7 @@ export function getHorizon(): Horizon.Server {
 interface MandacaruWalletContextValue {
   address: string | null;
   connecting: boolean;
-  connect: () => Promise<string>;
+  connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   signTransaction: (xdr: string, options?: { networkPassphrase?: string; accountToSign?: string }) => Promise<SignTransactionResponse>;
 }
@@ -48,7 +48,7 @@ export async function signAndSubmitHelper(
   tx: TransactionBuilder,
   address: string,
   signTransactionFn: (xdr: string, options?: { networkPassphrase?: string; accountToSign?: string }) => Promise<SignTransactionResponse>
-): Promise<SorobanRpcApi.SendTransactionResponse> {
+): Promise<SorobanRpcApi.GetSuccessfulTransactionResponse> {
   const rpc = getRpc();
   const config = getNetworkConfig();
   const networkPassphrase = config.NETWORK_PASSPHRASE;
@@ -68,17 +68,19 @@ export async function signAndSubmitHelper(
     builtTx.addOperation(op);
   }
 
-  const preparedTx = builtTx.build();
+  const preparedTx = builtTx.setTimeout(300).build();
 
   // Simulate to get footprint and auth
   const simulated = await rpc.simulateTransaction(preparedTx);
 
   if (SorobanRpcApi.isSimulationError(simulated)) {
-    throw new Error(`Simulation failed: ${JSON.stringify(simulated.error)}`);
+    throw new Error(`Simulation failed: ${simulated.error}`);
+  }
+  if (SorobanRpcApi.isSimulationRestore(simulated)) {
+    throw new Error('Simulation requires restoration before submission');
   }
 
-  // Prepare transaction with auth from simulation
-  const prepared = await rpc.prepareTransaction(preparedTx);
+  const prepared = assembleTransaction(preparedTx, simulated).build();
 
   // Sign the prepared transaction
   const result = await signTransactionFn(prepared.toXDR(), {
@@ -90,12 +92,11 @@ export async function signAndSubmitHelper(
   const signedTx = new Transaction(result.signedTxXdr, networkPassphrase);
   const sendResult = await rpc.sendTransaction(signedTx);
 
-  // Poll for transaction status
-  if (sendResult.status === 'PENDING') {
-    await pollTransaction(rpc, sendResult.hash);
+  if (sendResult.status !== 'PENDING' && sendResult.status !== 'DUPLICATE') {
+    throw new Error(`Transaction submission ${sendResult.status} (hash: ${sendResult.hash})${sendResult.errorResult ? `: ${sendResult.errorResult.toXDR('base64')}` : ''}`);
   }
 
-  return sendResult;
+  return pollTransaction(rpc, sendResult.hash);
 }
 
 async function pollTransaction(
@@ -103,15 +104,21 @@ async function pollTransaction(
   hash: string,
   maxAttempts = 30,
   intervalMs = 1000
-): Promise<void> {
+): Promise<SorobanRpcApi.GetSuccessfulTransactionResponse> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const result = await rpc.getTransaction(hash);
-    if (result.status === 'SUCCESS' || result.status === 'FAILED') {
-      return;
+    let result: SorobanRpcApi.GetTransactionResponse;
+    try {
+      result = await rpc.getTransaction(hash);
+    } catch (error) {
+      throw new Error(`Transaction confirmation unknown (hash: ${hash}): ${error instanceof Error ? error.message : String(error)}`);
     }
-    await new Promise(resolve => setTimeout(resolve, intervalMs));
+    if (result.status === 'SUCCESS') return result;
+    if (result.status === 'FAILED') {
+      throw new Error(`Transaction failed (hash: ${hash}): ${result.resultXdr.toXDR('base64')}`);
+    }
+    if (attempt + 1 < maxAttempts) await new Promise(resolve => setTimeout(resolve, intervalMs));
   }
-  throw new Error(`Transaction polling timeout for hash: ${hash}`);
+  throw new Error(`Transaction confirmation unknown after polling timeout (hash: ${hash})`);
 }
 
 export async function simulateTransaction(

@@ -22,17 +22,24 @@ enum CourtOperation {
 
 fn setup_court(env: &Env) -> (Address, ArbiterCourtClient<'_>) {
     let admin = Address::generate(env);
-    let evidence_window_secs = 3600_u64;
 
     // Register real reputation contract for cross-contract calls
-    let reputation_id = env.register(ReputationContract, ());
+    let reputation_id = env.register(ReputationContract, (&admin,));
     let reputation_client = ReputationClient::new(env, &reputation_id);
-    reputation_client.initialize(&admin);
     // Add court as writer (will be done after court is registered)
 
-    let court_id = env.register(ArbiterCourtContract, ());
+    let evidence_window_secs = 3600_u64;
+    let dispute_timeout_secs = 86400_u64;
+    let court_id = env.register(
+        ArbiterCourtContract,
+        (
+            &admin,
+            &reputation_id,
+            &evidence_window_secs,
+            &dispute_timeout_secs,
+        ),
+    );
     let court_client = ArbiterCourtClient::new(env, &court_id);
-    court_client.initialize(&admin, &reputation_id, &evidence_window_secs);
 
     // Add court as writer to reputation
     reputation_client.add_writer(&court_id);

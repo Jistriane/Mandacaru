@@ -1,21 +1,32 @@
 #![no_std]
-use soroban_sdk::{contract, contractclient, contractimpl, symbol_short, Address, Env, String};
+use soroban_sdk::{
+    contract, contractclient, contractimpl, contracttype, symbol_short, Address, Env, String, Vec,
+};
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+}
 
 #[contract]
 pub struct ReceiptTokenContract;
 
 #[contractimpl]
 impl ReceiptTokenContract {
-    pub fn __constructor(_env: Env) {
-        // Empty constructor - use initialize() after deployment
-    }
-
-    pub fn initialize(env: Env, admin: Address, name: String, symbol: String, decimals: u32) {
+    pub fn __constructor(env: Env, admin: Address, name: String, symbol: String, decimals: u32) {
         admin.require_auth();
-        assert!(
-            !env.storage().instance().has(&symbol_short!("admin")),
-            "Already initialized"
-        );
+        // Initialize admin as single signer (backward compatible)
+        // Can be upgraded to multisig via set_admin_config
+        let admin_config = AdminConfig {
+            signers: Vec::from_array(&env, [admin.clone()]),
+            threshold: 1,
+        };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin_cfg"), &admin_config);
+        // Legacy single admin for backward compatibility
         env.storage()
             .instance()
             .set(&symbol_short!("admin"), &admin);
@@ -29,42 +40,49 @@ impl ReceiptTokenContract {
         env.storage()
             .instance()
             .set(&symbol_short!("tsupply"), &0_i128);
-        env.storage()
-            .instance()
-            .set(&symbol_short!("txenabled"), &false);
-        env.storage()
-            .instance()
-            .set(&symbol_short!("wlocked"), &false);
     }
 
-    pub fn set_minter(env: Env, minter: Address) {
+    // Kept for backward compatibility but does nothing
+    pub fn initialize(_env: Env, _admin: Address, _name: String, _symbol: String, _decimals: u32) {
+        // No-op: initialization is now done in __constructor
+    }
+
+    // Helper to check admin authorization (legacy single admin pattern)
+    fn check_admin_auth(env: &Env) {
         let admin: Address = env
             .storage()
             .instance()
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
-        let locked: bool = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("wlocked"))
-            .unwrap();
-        assert!(!locked, "Wiring locked");
+    }
+
+    pub fn set_minter(env: Env, minter: Address) {
+        Self::check_admin_auth(&env);
         env.storage()
             .instance()
             .set(&symbol_short!("minter"), &minter);
     }
 
-    pub fn lock_wiring(env: Env) {
+    #[allow(deprecated)]
+    pub fn set_admin_config(env: Env, signers: Vec<Address>, threshold: u32) {
+        Self::check_admin_auth(&env);
+        assert!(
+            threshold > 0 && threshold <= signers.len(),
+            "Invalid threshold"
+        );
+        let admin_config = AdminConfig { signers, threshold };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("admin_cfg"), &admin_config);
+        // Also update legacy admin for backward compatibility (first signer)
         let admin: Address = env
             .storage()
             .instance()
             .get(&symbol_short!("admin"))
             .unwrap();
-        admin.require_auth();
-        env.storage()
-            .instance()
-            .set(&symbol_short!("wlocked"), &true);
+        env.events()
+            .publish((symbol_short!("AdmCfgUpd"),), (admin, threshold));
     }
 
     fn balance_key(addr: &Address) -> (soroban_sdk::Symbol, Address) {
@@ -128,28 +146,9 @@ impl ReceiptTokenContract {
             .set(&symbol_short!("tsupply"), &total);
     }
 
-    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
-        let enabled: bool = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("txenabled"))
-            .unwrap();
-        assert!(enabled, "Transfers disabled");
-        from.require_auth();
-        assert!(amount > 0, "Amount must be positive");
-
-        let from_key = Self::balance_key(&from);
-        let mut from_balance: i128 = env.storage().persistent().get(&from_key).unwrap_or(0);
-        assert!(from_balance >= amount, "Insufficient balance");
-        from_balance -= amount;
-        env.storage().persistent().set(&from_key, &from_balance);
-        env.storage().persistent().extend_ttl(&from_key, 100, 200);
-
-        let to_key = Self::balance_key(&to);
-        let mut to_balance: i128 = env.storage().persistent().get(&to_key).unwrap_or(0);
-        to_balance += amount;
-        env.storage().persistent().set(&to_key, &to_balance);
-        env.storage().persistent().extend_ttl(&to_key, 100, 200);
+    /// Soulbound: recibos são intransferíveis. Entrypoint mantido só para dar erro explícito.
+    pub fn transfer(_env: Env, _from: Address, _to: Address, _amount: i128) {
+        panic!("Soulbound: transfers disabled");
     }
 
     pub fn balance(env: Env, id: Address) -> i128 {
@@ -168,6 +167,49 @@ impl ReceiptTokenContract {
         let akey = Self::allowance_key(&from, &spender);
         env.storage().persistent().set(&akey, &amount);
         env.storage().persistent().extend_ttl(&akey, 100, 200);
+    }
+
+    /// Transfer tokens from one account to another using allowance (SEP-41)
+    /// Soulbound: recibos são intransferíveis. Entrypoint mantido só para dar erro explícito.
+    pub fn transfer_from(
+        _env: Env,
+        _spender: Address,
+        _from: Address,
+        _to: Address,
+        _amount: i128,
+    ) {
+        panic!("Soulbound: transfers disabled");
+    }
+
+    /// Burn tokens from an account using allowance (SEP-41)
+    /// Queima saldo de `from` usando allowance. Não move recibos entre holders, então é compatível com soulbound.
+    pub fn burn_from(env: Env, spender: Address, from: Address, amount: i128) {
+        spender.require_auth();
+        assert!(amount > 0, "Amount must be positive");
+
+        let akey = Self::allowance_key(&from, &spender);
+        let mut allowance: i128 = env.storage().persistent().get(&akey).unwrap_or(0);
+        assert!(allowance >= amount, "Insufficient allowance");
+        allowance -= amount;
+        env.storage().persistent().set(&akey, &allowance);
+        env.storage().persistent().extend_ttl(&akey, 100, 200);
+
+        let bkey = Self::balance_key(&from);
+        let mut balance: i128 = env.storage().persistent().get(&bkey).unwrap_or(0);
+        assert!(balance >= amount, "Insufficient balance");
+        balance -= amount;
+        env.storage().persistent().set(&bkey, &balance);
+        env.storage().persistent().extend_ttl(&bkey, 100, 200);
+
+        let mut total: i128 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("tsupply"))
+            .unwrap();
+        total -= amount;
+        env.storage()
+            .instance()
+            .set(&symbol_short!("tsupply"), &total);
     }
 
     pub fn total_supply(env: Env) -> i128 {
@@ -206,14 +248,23 @@ impl ReceiptTokenContract {
 // Public client trait for integration tests
 #[contractclient(name = "ReceiptTokenClient")]
 pub trait ReceiptTokenClientTrait {
-    fn __constructor(env: Env);
+    fn __constructor(env: Env, admin: &Address, name: &String, symbol: &String, decimals: &u32);
     fn initialize(env: Env, admin: &Address, name: &String, symbol: &String, decimals: &u32);
     fn set_minter(env: Env, minter: &Address);
+    fn set_admin_config(env: Env, signers: &Vec<Address>, threshold: &u32);
     fn mint(env: Env, to: &Address, amount: &i128);
     fn burn(env: Env, from: &Address, amount: &i128);
     fn transfer(env: Env, from: &Address, to: &Address, amount: &i128);
+    fn transfer_from(env: Env, spender: &Address, from: &Address, to: &Address, amount: &i128);
+    fn burn_from(env: Env, spender: &Address, from: &Address, amount: &i128);
     fn balance(env: Env, id: &Address) -> i128;
+    fn allowance(env: Env, from: &Address, spender: &Address) -> i128;
+    fn approve(env: Env, from: &Address, spender: &Address, amount: &i128);
     fn total_supply(env: Env) -> i128;
+    fn name(env: Env) -> String;
+    fn symbol(env: Env) -> String;
+    fn decimals(env: Env) -> u32;
+    fn version(env: Env) -> u32;
 }
 
 #[cfg(test)]
@@ -233,9 +284,9 @@ mod test {
         let symbol = String::from_str(&env, "RCT");
         let decimals = 18_u32;
 
-        let token_id = ReceiptTokenContract.register(&env, None, ());
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
         let client = ReceiptTokenClient::new(&env, &token_id);
-        client.initialize(&admin, &name, &symbol, &decimals);
         client.set_minter(&minter);
         client.mint(&user, &1000);
 
@@ -249,8 +300,8 @@ mod test {
     }
 
     #[test]
-    #[should_panic(expected = "Transfers disabled")]
-    fn test_transfer_disabled_by_default() {
+    #[should_panic(expected = "Soulbound: transfers disabled")]
+    fn test_transfer_disabled_soulbound() {
         let env = Env::default();
         env.mock_all_auths();
 
@@ -262,9 +313,9 @@ mod test {
         let symbol = String::from_str(&env, "RCT");
         let decimals = 18_u32;
 
-        let token_id = ReceiptTokenContract.register(&env, None, ());
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
         let client = ReceiptTokenClient::new(&env, &token_id);
-        client.initialize(&admin, &name, &symbol, &decimals);
         client.set_minter(&minter);
         client.mint(&user1, &1000);
 
@@ -276,5 +327,109 @@ mod test {
     fn test_version() {
         let _env = Env::default();
         assert_eq!(ReceiptTokenContract::version(), 1);
+    }
+
+    #[test]
+    fn test_burn_from_with_allowance() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let minter = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let user1 = Address::generate(&env);
+        let name = String::from_str(&env, "Receipt");
+        let symbol = String::from_str(&env, "RCT");
+        let decimals = 18_u32;
+
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
+        let client = ReceiptTokenClient::new(&env, &token_id);
+        client.set_minter(&minter);
+        client.mint(&user1, &1000);
+        client.approve(&user1, &spender, &500);
+
+        // Queima é permitida (destruição, não transferência de titularidade)
+        client.burn_from(&spender, &user1, &200);
+
+        assert_eq!(client.balance(&user1), 800);
+        assert_eq!(client.total_supply(), 800);
+        assert_eq!(client.allowance(&user1, &spender), 300);
+    }
+
+    #[test]
+    #[should_panic(expected = "Soulbound: transfers disabled")]
+    fn test_transfer_from_always_blocked() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let minter = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let user1 = Address::generate(&env);
+        let user2 = Address::generate(&env);
+        let name = String::from_str(&env, "Receipt");
+        let symbol = String::from_str(&env, "RCT");
+        let decimals = 18_u32;
+
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
+        let client = ReceiptTokenClient::new(&env, &token_id);
+        client.set_minter(&minter);
+        client.mint(&user1, &1000);
+        client.approve(&user1, &spender, &500);
+
+        client.transfer_from(&spender, &user1, &user2, &300);
+    }
+
+    #[test]
+    #[should_panic(expected = "Insufficient allowance")]
+    fn test_burn_from_insufficient_allowance() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let minter = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let user1 = Address::generate(&env);
+        let name = String::from_str(&env, "Receipt");
+        let symbol = String::from_str(&env, "RCT");
+        let decimals = 18_u32;
+
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
+        let client = ReceiptTokenClient::new(&env, &token_id);
+        client.set_minter(&minter);
+        client.mint(&user1, &1000);
+        client.approve(&user1, &spender, &100);
+
+        client.burn_from(&spender, &user1, &200);
+    }
+
+    #[test]
+    #[should_panic(expected = "Soulbound: transfers disabled")]
+    fn test_transfer_from_disabled() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let minter = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let user1 = Address::generate(&env);
+        let user2 = Address::generate(&env);
+        let name = String::from_str(&env, "Receipt");
+        let symbol = String::from_str(&env, "RCT");
+        let decimals = 18_u32;
+
+        let token_id =
+            ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &decimals));
+        let client = ReceiptTokenClient::new(&env, &token_id);
+        client.set_minter(&minter);
+
+        client.mint(&user1, &1000);
+        client.approve(&user1, &spender, &500);
+
+        // Soulbound: transfer_from sempre bloqueado
+        client.transfer_from(&spender, &user1, &user2, &100);
     }
 }

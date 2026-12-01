@@ -1,6 +1,5 @@
-[build]
-target = "wasm32v1-none"
-
+# Sem [build] target global: testes rodam no host (std). Builds de wasm usam
+# `stellar contract build` ou `cargo build --target wasm32v1-none` explicitamente.
 [target.wasm32v1-none]
 linker = "rust-lld"
 rustflags = ["-C", "link-arg=--max-memory=33554432"]
