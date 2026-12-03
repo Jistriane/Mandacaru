@@ -677,6 +677,9 @@
       ]
     ],
     [],
+    [],
+    [],
+    [],
     []
   ],
   "ledger": {
@@ -1204,19 +1207,46 @@
                     "symbol": "bal"
                   },
                   {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "i128": "6000"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 10000
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "bal"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                   }
                 ]
               },
               "durability": "persistent",
               "val": {
-                "i128": "0"
+                "i128": "6000"
               }
             }
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 10000
       },
       {
         "entry": {
@@ -1288,6 +1318,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "mlocked"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "name"
                       },
                       "val": {
@@ -1307,7 +1345,7 @@
                         "symbol": "tsupply"
                       },
                       "val": {
-                        "i128": "0"
+                        "i128": "12000"
                       }
                     }
                   ]
@@ -1554,7 +1592,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 8640
+        "live_until": 17280
       },
       {
         "entry": {
@@ -1662,7 +1700,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 8640
+        "live_until": 17280
       },
       {
         "entry": {
@@ -1770,7 +1808,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 8640
+        "live_until": 17280
       },
       {
         "entry": {

@@ -7,13 +7,15 @@ import Tribunal from './Tribunal'
 
 const mocks = vi.hoisted(() => ({
   discoverDeals: vi.fn(), discoverCases: vi.fn(), getCase: vi.fn(), getDeal: vi.fn(),
-  indexerEnabled: vi.fn(),
+  getEscrowConfiguration: vi.fn(), getArbiterCourtConfiguration: vi.fn(), indexerEnabled: vi.fn(),
 }))
 vi.mock('../lib/indexer', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/indexer')>(), ...mocks,
 }))
 vi.mock('../lib/contracts', () => ({
   getCase: mocks.getCase, getDeal: mocks.getDeal,
+  getEscrowConfiguration: mocks.getEscrowConfiguration,
+  getArbiterCourtConfiguration: mocks.getArbiterCourtConfiguration,
   isContractsConfigured: () => true, invalidateDealsCache: vi.fn(),
 }))
 vi.mock('../lib/stellar', () => ({ useWalletContext: () => ({ address: 'GBUYER' }) }))
@@ -27,6 +29,12 @@ beforeEach(() => {
   mocks.discoverCases.mockReset()
   mocks.getCase.mockReset()
   mocks.getDeal.mockReset()
+  mocks.getEscrowConfiguration.mockResolvedValue({
+    feeBps: 100, paused: false, wiringLocked: true, allowedTokenCount: 1,
+  })
+  mocks.getArbiterCourtConfiguration.mockResolvedValue({
+    arbiters: ['GARBITER'], evidenceWindowSecs: 3600, wiringLocked: true, escrowBound: true,
+  })
   mocks.indexerEnabled.mockReturnValue(true)
 })
 

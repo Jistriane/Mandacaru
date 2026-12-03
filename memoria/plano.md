@@ -1,5 +1,429 @@
 # Plano ativo — conclusão por etapas (01/12/2026)
 
+## Etapa — formatação Rust no pós-criação
+
+1. Alinhar a preparação do devcontainer ao gate `cargo fmt` do CI.
+2. Cobrir execução e falha da checagem com comandos simulados.
+3. Executar a checagem real sem rede e atualizar a documentação.
+
+**Resultado local:** o pós-criação verifica `cargo fmt --all -- --check` antes
+de instalar dependências. Os oito cenários simulados passaram, incluindo
+propagação da falha e preservação do diagnóstico; `bash -n`,
+`git diff --check` e a checagem real de formatação do workspace passaram.
+Não houve instalação de dependências, execução do pós-criação real ou acesso
+à rede Stellar. A análise Clippy do workspace segue bloqueada offline pela
+ausência de `soroban-sdk` no cache.
+
+## Etapa — formatador Rust no devcontainer
+
+1. Verificar as ferramentas de análise/formatação previstas no editor.
+2. Instalar o componente em falta e validar a formatação com o workspace somente leitura.
+3. Registrar limitações sem instalar dependências da aplicação ou usar rede.
+
+**Resultado local:** `rustfmt` estava ausente, apesar de `formatOnSave` e
+`rust-analyzer` estarem configurados. A imagem agora instala e verifica
+`rustfmt`; `cargo fmt --all -- --check` passou com workspace somente leitura
+e rede desativada. Os sete testes simulados do pós-criação também passaram na
+imagem final. A análise Clippy do workspace não foi executável em modo offline,
+pois falta `soroban-sdk` no cache; nenhuma tentativa com rede foi feita.
+Features do VS Code e pós-criação real continuam pendentes.
+
+## Etapa — Clippy no devcontainer
+
+1. Verificar a ferramenta configurada para análise Rust ao salvar.
+2. Instalar o componente ausente e testar a imagem como `vscode`, sem rede.
+3. Registrar evidências e limites da validação.
+
+**Resultado local:** a imagem anterior não tinha Clippy, embora o VS Code
+estivesse configurado para usá-lo. O Dockerfile instala o componente e
+confere sua versão; a reconstrução passou. Um projeto Rust temporário passou
+em `cargo clippy --offline --all-targets -- -D warnings` como `vscode`, com
+rede desativada. Os sete testes simulados do pós-criação também passaram na
+imagem; sintaxe Bash e `git diff --check` passaram. O Clippy não foi executado
+no workspace real, e as features do VS Code e o pós-criação real continuam
+sem validação. Não houve consulta à rede Stellar ou transação real.
+
+## Etapa — diagnósticos do pós-criação
+
+1. Reproduzir a perda de mensagens de erro nas saídas dos builds e testes.
+2. Preservar os diagnósticos completos e validar propagação de falhas com mocks.
+3. Atualizar a documentação, sem executar o pós-criação real.
+
+**Resultado local:** testes reproduziram a perda de mensagens nos três comandos
+que usavam `tail`. Os comandos agora exibem sua saída integral e mantêm a
+interrupção em caso de falha. Os sete cenários simulados passaram; também
+passaram `bash -n` e `git diff --check`. O pós-criação real e as features do
+VS Code permanecem sem validação; não houve operação na rede Stellar.
+
+## Etapa seguinte — ferramentas da imagem do devcontainer
+
+1. Disponibilizar Node e npm fora de `/root` e criar explicitamente o usuário
+   `vscode`, com acesso à instalação compartilhada de Rust.
+2. Verificar as ferramentas e o alvo WebAssembly como `vscode` durante o
+   build; tentar validação de imagem e registrar eventuais bloqueios.
+3. Atualizar documentação sem executar pós-criação, deploy ou transações.
+
+**Resultado local:** Node e npm são copiados da imagem oficial e `vscode` é
+criado. A primeira construção falhou por falta de `libdbus-1.so.3`; após
+adicionar `libdbus-1-3` e `libudev1`, a imagem foi construída. Um contêiner
+sem rede e sem workspace confirmou Node, npm, Rust, Cargo, Stellar CLI, o alvo
+`wasm32v1-none` e escrita nos diretórios Rust como `vscode`. Sete testes
+simulados do pós-criação, sintaxe Bash e `git diff --check` passaram.
+As features do VS Code, o pós-criação real e outras arquiteturas não foram
+validados. Não houve consulta à rede Stellar ou transação real.
+
+## Etapa seguinte — dependências do workspace no devcontainer
+
+1. Preparar as dependências da raiz e do frontend a partir dos respectivos
+   lockfiles, sem supor que o CLI Caatinga esteja instalado globalmente.
+2. Testar as duas instalações com mocks e erros independentes; não executar
+   instalações reais, deploy ou consultas Stellar.
+3. Atualizar documentação sobre efeitos e limitações do pós-criação.
+
+**Resultado local:** `npm ci` é executado na raiz e no app; o comando sugerido
+usa o script local da raiz em vez de presumir um `ctg` global. Sete cenários
+simulados passaram, incluindo falhas distintas nas duas instalações; o
+bootstrap real não foi executado e pode recriar ambos os `node_modules`.
+A imagem não foi construída: não há imagem Rust base em cache, e persistem
+dúvidas sobre Node instalado sob `/root` e criação do usuário `vscode`.
+Não houve instalação, deploy ou consulta Stellar nesta etapa.
+
+## Etapa seguinte — pós-criação do devcontainer
+
+1. Preservar a configuração Cargo existente e descobrir a raiz real do
+   workspace, inclusive em caminhos com espaços.
+2. Sinalizar falha ao preparar o alvo WebAssembly e testar o script com
+   comandos simulados, sem instalar dependências nem reconstruir o contêiner.
+3. Atualizar documentação e registrar as limitações da validação local.
+
+**Resultado local:** o script identifica a raiz pelo próprio caminho, preserva
+configuração Cargo preexistente e não ignora falhas na preparação do alvo.
+Testes isolados simulam ferramentas, caminho com espaços e falhas; não houve
+instalação, construção de imagem ou execução real do pós-criação. O Docker
+respondeu à consulta de versão, mas a imagem e o usuário/ferramentas do
+devcontainer continuam sem validação real. O pós-criação real pode acessar a
+rede, recria `app/node_modules` e altera `safe.directory` global no contêiner.
+
+## Etapa seguinte — consistência da página de deal
+
+1. Isolar o estado por ID da rota e impedir que consultas antigas ou callbacks
+   de uma página desmontada substituam o deal atual.
+2. Preservar o card e informar falhas de atualização após ações de disputa,
+   validando também a identidade do deal retornado.
+3. Testar navegação, respostas fora de ordem e recuperação local; atualizar a
+   documentação e executar lint e build sem acesso à rede pública.
+
+**Resultado local:** a página tem estado isolado por ID; respostas e callbacks
+anteriores são ignorados, e o ID retornado é comparado ao solicitado. Após
+disputa, falhas de atualização preservam o card com aviso e nova tentativa.
+Passaram 53 testes Vitest direcionados, 3 Playwright de navegação, lint e
+build; permanecem avisos de chunk e import dinâmico. Não houve consulta
+pública ou transação real; os testes de dados usam mocks.
+
+## Etapa seguinte — carteira em ações e disputas
+
+1. Reutilizar a proteção de carteira também nas ações dos cards e no modal de
+   disputa, incluindo consulta do caso, preparação e assinatura pendentes.
+2. Testar troca, desconexão e retorno da carteira, além de desmontagem dos
+   componentes; preservar reconciliação e tratamento de erros existentes.
+3. Atualizar documentação e executar testes locais, lint e build; não realizar
+   transações nem consultas públicas.
+
+**Resultado local:** a proteção compartilhada invalida operações pendentes se
+a interface observar mudança de endereço ou se o componente for desmontado.
+Em disputa, a verificação também ocorre após reler o caso; ações preservam
+reconciliação e encerramento do carregamento. Testes cobrem desconexão, troca
+e retorno, preparação, assinatura e desmontagem. Passaram 114 testes Vitest
+direcionados, 14 Playwright com mocks, lint e build; persistem avisos de chunk
+e import dinâmico.
+Não houve transações ou consultas públicas. A proteção depende do provedor
+reportar a troca e não cancela envio já realizado; carteiras reais não foram
+validadas.
+
+## Etapa seguinte — integridade da transação assinada
+
+1. Verificar se o corpo da transação devolvida pela carteira coincide com o
+   preparado e simulado antes de enviá-la ao RPC.
+2. Testar corpo alterado, resposta inválida e assinatura adicionada ao corpo
+   original, usando apenas mocks locais.
+3. Atualizar o fluxo documentado e registrar limitações e evidências; não
+   realizar operações em rede.
+
+**Resultado local:** o helper compara o corpo XDR preparado ao retornado pela
+carteira antes do envio, rejeitando alterações de operação, sequência e taxa
+nos testes; assinaturas adicionadas não afetam a comparação. XDR inválido
+também não é enviado. Passaram 46 testes Vitest direcionados, 14 Playwright
+com mocks locais, lint e build; os avisos de chunk e import dinâmico persistem.
+A primeira abordagem com hash do SDK falhou no ambiente
+jsdom por incompatibilidade de `Uint8Array`; a comparação direta do XDR evita
+essa dependência. A verificação não valida assinatura e pode rejeitar carteiras
+que modifiquem o corpo; compatibilidade real continua pendente.
+
+## Etapa seguinte — troca de carteira durante criação
+
+1. Verificar os pontos assíncronos entre revalidação dos decimais, preparação,
+   assinatura e envio; impedir envio se a carteira mudar antes da assinatura
+   terminar.
+2. Testar troca, desconexão e troca de volta durante operações pendentes,
+   sem afirmar que uma transação já enviada foi cancelada.
+3. Atualizar documentação e registrar testes, sem acesso público à Stellar.
+
+**Resultado local:** mudanças de endereço observadas pela interface invalidam
+a criação pendente, inclusive quando a carteira volta ao endereço inicial.
+Verificações ocorrem após a consulta e antes e depois da assinatura; o helper
+não envia quando a função de assinatura rejeita. Passaram 41 testes Vitest
+direcionados, lint e build; os avisos de chunk e import dinâmico permanecem.
+Os testes usam mocks: a proteção depende das atualizações do provedor, não
+cancela transações já enviadas e não comprova comportamento de carteiras reais.
+Não houve consulta pública à Stellar ou transação real.
+
+## Etapa seguinte — recuperação de metadados nos cards
+
+1. Permitir nova consulta dos decimais em cada card após falha, sem bloquear
+   ações do deal nem substituir unidades mínimas por valor presumido.
+2. Cobrir falha, recuperação e isolamento entre cards com testes locais.
+3. Executar testes direcionados, lint e build; atualizar documentação e registrar
+   evidências, sem realizar consultas públicas ou transações reais.
+
+**Resultado local:** cada card oferece nova consulta após falha, mantém as
+unidades mínimas durante a espera e não interfere em outros cards ou ações.
+Testes incluem falhas consecutivas e recuperação. Passaram 34 testes Vitest
+direcionados, 7 testes Playwright de expiração e recuperação, lint e build;
+permanecem avisos de chunk e import dinâmico. A primeira tentativa E2E falhou
+porque o mock rejeitava apenas uma consulta inicial; ele passou a manter a
+falha até a recuperação ser explicitamente habilitada no teste. Testes usaram
+mocks; não houve consulta pública ou transação real.
+
+## Etapa seguinte — decimais dos tokens
+
+1. Identificar conversões que presumem sete casas e riscos para valores.
+2. Definir o comportamento quando os decimais do token forem desconhecidos.
+3. Implementar conversões e validações sem perda de precisão, com testes
+   locais e documentação dos limites.
+
+**Achado:** o formulário e os cards de deal presumem sete casas sem consultar
+o token. Os recibos consultam seus próprios metadados. O cálculo atual usa
+`10 ** decimals` antes de converter para `BigInt`, o que não é seguro para
+todos os valores possíveis; a falha de consulta não deve produzir valor
+aparentemente confirmado.
+
+**Decisão do usuário:** consultar os decimais do token via RPC; bloquear a
+criação quando não estiverem confirmados e mostrar unidades mínimas nos cards
+enquanto indisponíveis. Nenhuma consulta pública nem transação real será feita
+durante o desenvolvimento.
+
+**Resultado local:** a UI consulta os decimais por token, aceita respostas u32
+de 0 a 255, converte com `BigInt` e rejeita valores fora do i128 ou com casas
+excedentes. Falhas bloqueiam criação e permitem nova consulta; antes de
+enviar, os decimais são revalidados. Cards usam unidades mínimas enquanto os
+metadados estão indisponíveis. O hook invalida respostas antigas e novas
+consultas não exibem dados anteriores. Lint e build passaram; 185 Vitest,
+21 Playwright padrão e 7 isolados passaram. A primeira execução Playwright
+detectou seis falhas porque o mock não reconhecia `decimals`; os mocks foram
+ajustados para verificar contrato e argumentos. O build mantém avisos de
+chunk e import dinâmico. Não houve consulta à rede Stellar nem transação real;
+metadados podem mudar após a revalidação e a consulta não prova permissão.
+
+## Etapa seguinte — ações simultâneas no painel
+
+1. Isolar o carregamento por deal para que ações em cards diferentes não
+   liberem botões de operações ainda pendentes.
+2. Preservar avisos de atualização por deal e o comportamento de disputas.
+3. Testar operações simultâneas e falhas independentes; registrar evidências.
+
+**Resultado:** ações e avisos de reconciliação são isolados por carteira e
+deal; conclusão de uma disputa não desmonta os demais cards. Testes cobrem
+duas operações em paralelo, falhas independentes, disputa e troca de carteira.
+Os 162 testes Vitest passaram, assim como lint e build; os avisos de chunk e
+import dinâmico permanecem. Testes usam mocks e não comprovam transações reais.
+
+## Etapa seguinte — configuração de token por rede
+
+1. Evitar que o token padrão da Futurenet seja usado implicitamente em outra
+   rede ou com passphrase divergente.
+2. Sinalizar token ausente ou inválido no formulário e impedir publicação.
+3. Testar padrões e configurações explícitas sem rede; atualizar a documentação.
+
+**Resultado:** token padrão restrito ao nome e passphrase configurados da
+Futurenet; outra configuração exige `VITE_USDC_TOKEN`. O formulário rejeita ID
+ausente ou inválido antes de avançar e publicar. Doze testes Vitest, dois
+testes Playwright de título/etapas, lint e build passaram; permanecem avisos
+de chunk e import dinâmico. A checagem de formato não verifica rede real,
+allowlist ou decimais. Nenhuma transação real foi realizada.
+
+## Etapa seguinte — interface local do recibo
+
+1. Construir e inspecionar o WASM local do receipt sem acesso à rede.
+2. Gerar uma interface experimental em diretório isolado e verificar se expõe
+   `lock_minter`, sem sobrescrever o binding vinculado ao deploy histórico.
+3. Decidir a localização e identidade da interface persistente, validar
+   tipagem e atualizar a documentação correspondente.
+
+**Verificação isolada:** build offline do receipt e geração TypeScript a
+partir do WASM local passaram; 18 métodos, incluindo `lock_minter`, coincidem
+com a interface do código. O WASM local tem SHA-256 `6ec63d14…3067df1c`,
+diferente do hash histórico `6166c2a0…41d7417` associado ao binding existente.
+O pacote gerado pelo Stellar CLI tipou com as dependências locais, mas tem
+formato e tipos diferentes dos bindings Caatinga. Isso não valida a rede.
+
+**Decisão do usuário:** preservar o binding histórico e adicionar o binding
+local separado, identificado pelo hash do WASM local; não atribuir contrato
+implantado ou rede ao binding local.
+
+**Resultado:** binding local separado gerado offline; teste verificou a
+especificação e interceptou a montagem de `lock_minter` sem RPC. O build
+verifica a tipagem do pacote separadamente; lint e build passaram, com avisos
+preexistentes de chunk e import dinâmico. Não houve deploy nem validação
+on-chain. A primeira tentativa de build revelou incompatibilidade dos imports
+gerados com `verbatimModuleSyntax`; a configuração agora isola o pacote,
+preservando o código gerado e sua verificação de tipos.
+
+## Etapa seguinte — TTL durante disputas
+
+1. Verificar TTL do caso e do deal em disputa, incluindo limite da rede.
+2. Definir política de extensão e custo com o usuário antes de implementá-la.
+3. Implementar e testar offline os caminhos escolhidos, incluindo limites e
+   restauração necessária; atualizar documentação sem afirmar garantia temporal.
+
+**Achado:** o caso local usa extensão fixa de 10.000 ledgers; no início de uma
+disputa, o deal continua usando `expires_at` e mínimo de 5.000 ledgers. Nenhum
+desses valores, por si só, garante disponibilidade até o prazo de disputa.
+O SDK 28 oferece `env.storage().max_ttl()`, mas o tempo de fechamento dos
+ledgers varia, a rede limita a extensão e armazenamento tem custo.
+
+**Decisão do usuário:** estimar a extensão pelo prazo da disputa com margem e
+limitá-la ao máximo da rede, sem prometer garantia temporal. Será usada a
+estimativa existente de 5 s por ledger com fator 2 e reserva de 5.000 ledgers,
+sem reduzir a extensão mínima atual de cada entrada. A margem é heurística,
+não uma garantia; restauração e custos continuam pendentes de validação.
+
+**Resultado local:** ao criar disputa, o escrow consulta o caso e estende o
+deal pelo prazo retornado; o tribunal aplica a mesma estimativa ao caso.
+Falha de `get_case` reverte a operação, inclusive para tribunal incompatível.
+Em cópia isolada, 81 testes Rust passaram e 1 foi ignorado; cenários incluem
+24 horas (39.560 ledgers), limites de rede, legado e rollback. Formatação e
+clippy offline passaram. Não houve consulta à rede, deploy ou restauração real.
+
+## Etapa seguinte — rede e casos legados
+
+1. Corrigir a identificação fixa de Futurenet na interface para mostrar a rede
+   configurada, sem apresentar isso como verificação da carteira ou do RPC.
+2. Cobrir a identificação em desktop e celular e validar o frontend localmente.
+3. Decidir a estratégia de compatibilidade dos casos legados antes de alterar o
+   armazenamento; não executar migração ou implantação em rede.
+4. Atualizar documentação relacionada e registrar evidências.
+
+**Resultado:** o cabeçalho desktop/mobile e o rodapé mostram `VITE_NETWORK`
+como rede configurada, não como verificação da carteira ou RPC. Um teste do
+componente com Testnet passou; navegação em 1440 px e 390 px e páginas mobile
+passaram nos três testes Playwright. Lint e build passaram; permanecem os
+avisos anteriores de chunk e import dinâmico. README raiz, README do app e
+documentação do frontend foram atualizados. Nenhuma operação em rede Stellar.
+
+**Decisão do usuário:** implementar localmente compatibilidade para ler casos
+antigos e novos no mesmo estado, migrando gradualmente por operações
+confirmadas. Leitura simulada não deve ser apresentada como migração
+persistida. Não há caminho de upgrade comprovado nos contratos implantados;
+essa decisão não autoriza implantação ou migração real.
+
+**Evidência do tribunal:** 12 testes Rust locais passaram em diretório
+temporário, preservando snapshots; cobrem leitura legada, conversão em envio
+de evidência, decisão e expiração, precedência do storage persistente e
+rollback em falhas. `cargo fmt --all -- --check` e clippy offline do tribunal
+passaram. O SDK de teste emula restauração de entradas arquivadas: a restauração
+real e os limites de TTL ainda não foram validados. O código não transfere casos
+para outro contrato nem demonstra caminho de upgrade.
+
+## Continuação — prioridades e evidências
+
+1. Verificar e corrigir a recuperação das ações de escrow após falhas, mantendo o erro visível e considerando confirmação incerta.
+2. Conferir os riscos de migração do tribunal, TTL e bindings antes de qualquer implantação; registrar limites sem presumir segurança.
+3. Atualizar o README raiz e a documentação operacional com fluxos reais, histórico de fiação e pendências verificáveis.
+4. Executar testes direcionados e registrar resultados; não realizar deploy, migração ou transações reais.
+
+**Resultado desta etapa:** ações de escrow liberam o carregamento após falha,
+mantêm o erro e tentam atualizar o deal; falha na atualização é sinalizada e
+pode ser repetida. Em 4 arquivos de teste indicados, 3 existentes foram
+executados: 39 testes passaram. Build passou com avisos anteriores de chunk e
+import dinâmico. A configuração contém 10 hooks locais; o histórico registra
+9, sem evidência de execução do `lock_minter`. Diagramas e riscos prioritários
+foram atualizados no README, status e documentos operacionais.
+Após o ajuste final, lint passou sem avisos e 14 testes direcionados passaram
+novamente; `git diff --check` passou.
+
+**Pendências:** migração efetiva entre contratos, TTL até o fim da disputa,
+limites efetivos da rede, sincronização dos bindings e recuperação após lock
+precisam ser projetados e validados antes de implantação. A revisão não abrangeu todos
+os documentos históricos nem comprovou fidelidade visual pixel a pixel.
+O executor tentou `npx tsc` na raiz por engano; o npm tentou obter `tsc@2.0.4`
+e o comando falhou. Nenhum deploy ou transação real foi executado.
+
+## Plano consolidado desta continuação
+
+**Objetivo:** concluir as lacunas locais e verificáveis do projeto sem publicar, implantar, migrar ou operar a rede Stellar.
+
+### Fase 1 — controle administrativo
+- Adicionar lock explícito ao `set_minter` do recibo.
+- Garantir que `lock_wiring` do tribunal exija o vínculo ao escrow.
+- Cobrir remoção de writer e bloqueio administrativo por testes.
+- Critério: testes Rust passam e a interface gerada permanece coerente com a implementação.
+
+### Fase 2 — validação econômica
+- Rejeitar `buyer == seller` no contrato do escrow e no tribunal.
+- Preservar atomicidade de financiamento e regras existentes de fee/split/recibos.
+- Critério: teste negativo dedicado no escrow e tribunal.
+
+### Fase 3 — disponibilidade e TTL
+- Estender a instância do tribunal em todas as operações administrativas e de leitura relevantes.
+- Estender instância de reputação e receipt em operações administrativas.
+- Critério: os testes existentes continuam verdes e não há chamadas persistentes com TTL curto restante.
+
+### Fase 4 — qualidade local
+- Executar formato, clippy, workspace Rust, lint, 130 Vitest e build frontend.
+- Executar os testes Node do indexador e Playwright offline quando estiverem disponíveis.
+- Revisar npm audit sem atualizar dependências fora do escopo aprovado.
+
+### Fase 5 — documentação e evidência
+- Atualizar STATUS, security review, composability risks, README e plano com o que foi construído.
+- Separar explicitamente código local, artefatos implantados e validações reais pendentes.
+
+### Fora desta continuação sem autorização
+- Deploy, redeploy, migrations, chamadas Stellar públicas, configuração de multisig, commits/pushes e auditoria externa.
+
+## Evidência da etapa anterior (2026-12-01)
+
+- Rust: 80 testes aprovados, 1 ignorado; clippy com `-D warnings` passou.
+- Frontend: 130 Vitest aprovados, lint passou, build passou.
+- Indexador Node 22: 17 testes aprovados.
+- Playwright: suite padrão 21/21 aprovada; suite isolada 7/7 aprovada.
+- Construção dos 4 contratos via `ctg build` passou.
+- Implementado: lock do minter no receipt; lock do tribunal exige vínculo ao escrow; comprador e vendedor distintos no contrato; TTL de instância reforçado; feedback de falha inline sem recarga global.
+- O novo código não foi implantado. Nenhuma rede, transação, upgrade, deploy ou configuração de multisig foi executada.
+
+## Alinhamento visual às imagens
+
+- Header responsivo: desktop mantém rede e navegação; celular usa logo, carteira, menu e faixa Futurenet.
+- Painel: hero em duas colunas no desktop, com ilustração característica do Mandacaru, métricas alinhadas e bloco "Abrir deal por ID".
+- Novo: eyebrow de contrato, título, stepper compacto em 4 colunas no celular e cartão central com 620 px no desktop.
+- Tribunal: métricas em 4 colunas no desktop e 2 no celular; casos e árbitros em duas colunas no desktop.
+- Rodapé: IDs dos contratos distribuídos em quatro colunas no desktop e duas no celular.
+- Validação visual final: capturas desktop e mobile revisadas; lint, build e 130 Vitest passaram; Playwright padrão passou com 21 testes.
+
+## Atualização solicitada em 01/12/2026
+
+- **Objetivo:** analisar documentação e imagens, reconciliar o projeto com o estado verificável e aplicar correções offline completas.
+- **Preservação:** não publicar, commitar, fazer push, resetar ou realizar deploy; preservar alterações locais não relacionadas.
+- **Rede:** nenhuma consulta ou transação Stellar foi necessária nesta atualização. Validação real com carteira, rede e auditoria externa continuam pendentes.
+- **Linha de base executada:** `cargo fmt --all -- --check`, `cargo test --workspace --target x86_64-unknown-linux-gnu`, lint, 130 testes Vitest e build do frontend passaram. Os resultados são locais e não comprovam equivalência do código com o deploy registrado.
+- **Validação final:** o working tree passou em `cargo fmt --all -- --check`, 76 testes Rust (1 ignorado), lint do frontend, 130 testes Vitest e build Vite. Os snapshots gerados pelos testes foram preservados apenas quando modificados por execução local; arquivos não rastreados de propriedade serão limpos.
+- **Correções prioritárias:**
+  1. Corrigir o idioma e o tema claro/escuro conflitante no frontend.
+  2. Substituir alerts por feedback visual inline na ação de contratos.
+  3. Reforçar TTL do escrow e do receipt sem assumir uma taxa de ledger incorreta.
+  4. Validar o erro de ID inexistente no tribunal e manter casos em storage persistente quando seguro.
+  5. Sincronizar CI de cargo audit, documentação e contagens com os resultados atuais.
+- **Critério de pronto:** build/lint/testes locais verdes; diferenças documentadas explicitamente; deploy e operações irreversíveis fora do escopo até autorização.
+
 **Decisão do usuário:** recibos históricos agregados para comprador e vendedor, cada um pelo valor bruto original; manter unidades atuais, intransferibilidade e queima voluntária existente. Não inferir que o saldo represente custódia atual ou registro individual imutável. Alteração de decimais, migração ou deploy permanecem fora desta decisão.
 
 **Etapa adicional autorizada:** implementar a regra de recibos no código local e cobrir depósitos, liquidações, reembolsos, disputa, cancelamento e valores extremos; não atualizar contratos já implantados automaticamente. Preservar a atomicidade: se os dois recibos não puderem ser cunhados, o depósito não deve deixar fundos presos.
@@ -34,6 +458,14 @@ Na atualização documental anterior não houve deploy, consultas à rede Stella
 Preservar alterações locais existentes e editar um arquivo por vez. Não presumir que o percentual de conclusão, o estado atual on-chain ou uma auditoria externa estejam comprovados.
 
 ---
+
+## Fechamento documental e validação (2026-12-02)
+
+- README raiz ampliado com fluxos Mermaid para criação, funding e liquidação, disputa, expiração, autorização, assinatura, indexação e deploy/fiação. Não foi executado renderer Mermaid.
+- Documentação principal, operacional e histórica alinhada para distinguir código local, registros anteriores e estado implantado. `anexos-r3.diff` e `docs.patch` permaneceram como referências históricas; o guia de modo arquiteto não foi tratado como fonte de comportamento do produto.
+- Validação local: Rust 98 passaram/1 ignorado; Clippy, fmt, `ctg build`, build e lint do frontend passaram; Vitest 212/212 e indexador 17/17. Propriedades executaram 160 casos, cobrindo representativamente I1 e I3–I7; I2 é uma invariante inválida. Playwright não foi repetido nesta continuação.
+- Nenhum deploy, migração, consulta ou transação Stellar foi executado. Correspondência com hashes e estado on-chain, validação com carteiras, CI remoto e auditoria externa permanecem pendentes.
+- O working tree já continha alterações não commitadas e arquivos não rastreados antes destas edições; foram preservados. Não houve commit.
 
 # Registros históricos abaixo
 
@@ -159,6 +591,7 @@ Critério de pronto:
 - **Decisões aplicadas**: token permitido = XLM nativo via SAC `CB64D3G7SM2RTH6JSGG34DDTFTQ5CFDKVDZJZSODMCX4NJ2HV2KN7OHT`; `burn_from` mantido sob soulbound; árbitro `GCMF6NK…` mantido.
 - **Redeploy Futurenet + wiring** (job `emyzemtumg`, exit 0, admin `GCNCDOCCVYLY23MURXOZTUBXNCEKQROQVOELJHZ4LSADXJJ6DZ3D2QRJ`): `reputation` CBHNQRSZ7QZLUCNZA5LXZOCGXVSDA7HV6HZOREYBUXFQUNBDH7A4ARFM; `receipt_token` CDGVMOH4UXN26AWFUPFJSBIXERMPOMZNOGKCQT4SSVR7MENAMUQUSXTL; `arbiter_court` CBXBP4C5TD4KXDZLMYUR5LYLHMYPSHFWKG2CDI24HG7XUNM4ZO6GA2SR; `escrow_core` CBXJH4VDOMSFA4CUCWWC6CK5CKXYURQV3OVHOGI2RYSILGHUTTGNGFUF. Wiring completo incluindo `lock_wiring`.
 - **`ctg status --network futurenet`** (comando `vhlpqkgbjf`, exit 0): 4 contratos "fresh" (hashes: reputation bb485678, receipt_token 6166c2a0, arbiter_court ae5bda96, escrow_core 40ea6687).
+- **Deploy Futurenet 2026-12-03:** `ctg deploy --network futurenet --source futurenet-deployer --force` criou nova geração. IDs: reputation `CCIQKO4FCSXA5ZKYT5ZEKTR4FH75DOCCBJKTCACNS3VDLIGVGFSBEDFZ`; receipt_token `CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE`; arbiter_court `CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62`; escrow_core `CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3`. Wiring foi completado após retomar hooks restantes; `ctg status`, smoke de 4 versões e leituras de token, árbitro, binding e locks passaram. Geração anterior preservada; sem migração.
 - **Concluído (docs)**: `docs/DEPLOY.md` checklist de wiring e contagem de testes; `ARCHITECTURE MANDACARU.md` linhas 56 e 614 (soulbound); `app/README.md` numeração; `PLAN_COMPLETION.md`, `README.md`, `ANALISE.md`, `MANDACARU-FRONTEND.md` alinhados com soulbound.
 - **Concluído (etapa 7)**: `SECURITY_REVIEW.md` v0.5 (soulbound, itens 5–7 na seção 5, linhas 148 e 200); `COMPOSABILITY_RISKS.md` (sem `[VERIFICAR]`; contagens marcadas como de 2026-11-30); `doc-audit-plan.md` itens 1, 5 e 6; `ARCHITECTURE MANDACARU.md` linhas 160, 209, 622 (linha 67 mantida: Mermaid do token de pagamento, SEP-41 correto); `README.md` linhas 32, 76, 601–607.
 - **Pendente**: decisão do usuário sobre `initialize` do `receipt_token` (bloqueia `README.md` linha 610); `escrow_core` wasm/binding após mudança na trait (`is_token_allowed`); `docs/FRICTION_LOG.md` linha 62 (`[VERIFICAR on-chain]`); `task_plan.md` linhas 14 e 134 (SEP-41); `doc-audit-plan.md` linha 69 e contadores de testes (remedição); skill em `.claude/skills`.
@@ -297,7 +730,7 @@ dist/index.html                                     0.79 kB │ gzip:   0.37 kB
    - **property_tests.rs**: ReputationContract deployment fixado (passa `&admin` no __constructor) ✅
    - **receipt_token unit tests**: Storage access via `env.as_contract()` ✅
    - Todos os testes de contratos passam ✅ (na medição atual: 66 = 35 unit + 16 integration + 15 property, 3 ignorados)
-   - Total atual: 94 testes executados (66 contratos + 28 frontend), 3 ignorados ✅
+   - Total registrado na medição histórica: 94 testes executados (66 contratos + 28 frontend), 3 ignorados ✅
 4. **Fase 4** ✅ **CONCLUÍDA**: CI/CD
    - **Rust**: cargo fmt --all ✅, cargo clippy ✅, cargo audit (5 vulns transitivas do soroban-sdk, ignoradas no deny.toml) ✅, cargo deny check ✅
    - **Contratos**: stellar contract build ✅ (4 contratos compilados: reputation 4239B, receipt_token 9280B, arbiter_court 18153B, escrow_core 23483B)
@@ -307,3 +740,34 @@ dist/index.html                                     0.79 kB │ gzip:   0.37 kB
 
 ---
 *Entrega concluída em 2026-11-30. Todos os critérios de aceite atendidos.*
+
+## Continuação — documentação e fluxos completos do projeto (2026-12-02)
+
+**Objetivo:** reconciliar a documentação solicitada com o código local e
+completar os diagramas do README raiz, preservando registros históricos e
+alterações existentes no working tree.
+
+1. **Evidências e limites**
+   - Ler os documentos e patches indicados; conferir os fluxos no código atual.
+   - Tratar `anexos-r3.diff` e `docs.patch` como artefatos históricos, sem
+     aplicá-los; `modo-arquiteto-v5-unico.md` é um guia genérico, não fonte de
+     verdade funcional.
+2. **README raiz**
+   - Descrever sequências de criação, funding/liquidação, disputa, expiração,
+     autorização, transação assinada, indexação e deploy/fiação.
+   - Usar somente comportamento confirmado no código local e explicitar quando
+     isso não comprova o estado implantado.
+3. **Documentação**
+   - Atualizar os documentos narrativos indicados, mantendo resultados e
+     deploys anteriores como histórico.
+   - Uniformizar pendências de TTL, migração/compatibilidade, recibos,
+     multisig, validação com carteiras e correspondência de hashes.
+4. **Verificação**
+   - Rodar testes e builds locais apropriados e registrar os resultados.
+   - Não executar deploy, migração, transação ou consulta à rede Stellar.
+
+**Evidência inicial:** a árvore de trabalho já contém mudanças não commitadas.
+O código local estima TTL com 5 segundos por ledger e limite de `max_ttl`,
+estende deal e caso durante disputa, guarda casos novos em `persistent` com
+leitura legada de `instance`, e mantém `AdminConfig` sem enforcement de
+multisig. Esses fatos locais não provam equivalência com o deploy.

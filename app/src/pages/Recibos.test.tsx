@@ -70,4 +70,10 @@ describe('Recibos', () => {
     expect(screen.getByText('Não foi possível consultar os recibos.')).toBeInTheDocument()
     expect(screen.getByText(/não representam a custódia atual/i)).toBeInTheDocument()
   })
+
+  it('mantém saldo bruto para decimais não suportados', async () => {
+    mocks.metadata.mockResolvedValue({ name: 'Receipt', symbol: 'RCT', decimals: 4294967295 })
+    render(<Recibos />)
+    expect(await screen.findByText('Saldo em unidades base: 1234567 (decimais não suportados)')).toBeInTheDocument()
+  })
 })

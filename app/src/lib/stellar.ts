@@ -81,6 +81,7 @@ export async function signAndSubmitHelper(
   }
 
   const prepared = assembleTransaction(preparedTx, simulated).build();
+  const preparedBody = prepared.toEnvelope().v1().tx().toXDR('base64');
 
   // Sign the prepared transaction
   const result = await signTransactionFn(prepared.toXDR(), {
@@ -90,6 +91,10 @@ export async function signAndSubmitHelper(
 
   // Parse signed transaction XDR
   const signedTx = new Transaction(result.signedTxXdr, networkPassphrase);
+  const signedEnvelope = signedTx.toEnvelope();
+  if (signedEnvelope.switch().name !== 'envelopeTypeTx' || signedEnvelope.v1().tx().toXDR('base64') !== preparedBody) {
+    throw new Error('A carteira retornou uma transação diferente da preparada. Nenhuma transação foi enviada.');
+  }
   const sendResult = await rpc.sendTransaction(signedTx);
 
   if (sendResult.status !== 'PENDING' && sendResult.status !== 'DUPLICATE') {

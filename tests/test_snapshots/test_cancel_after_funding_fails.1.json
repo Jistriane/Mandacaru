@@ -841,6 +841,33 @@
                     "symbol": "bal"
                   },
                   {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "i128": "1000"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 10000
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "bal"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                   }
                 ]
@@ -853,7 +880,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 10000
       },
       {
         "entry": {
@@ -925,6 +952,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "mlocked"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "name"
                       },
                       "val": {
@@ -944,7 +979,7 @@
                         "symbol": "tsupply"
                       },
                       "val": {
-                        "i128": "1000"
+                        "i128": "2000"
                       }
                     }
                   ]
@@ -1191,7 +1226,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 8640
+        "live_until": 17280
       },
       {
         "entry": {

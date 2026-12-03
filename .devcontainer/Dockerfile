@@ -5,30 +5,37 @@ ARG RUST_VERSION=1.100.0
 ARG STELLAR_CLI_VERSION=28.0.0
 ARG NODE_VERSION=22
 
+FROM node:${NODE_VERSION}-bookworm AS node
 FROM rust:${RUST_VERSION}-bookworm AS base
 
-# Install system dependencies
+# Install Rust build tools and headless Chromium runtime libraries
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     build-essential \
     pkg-config \
     libssl-dev \
+    libasound2 \
+    libatk-bridge2.0-0 \
+    libatk1.0-0 \
+    libatspi2.0-0 \
+    libdbus-1-3 \
+    libgbm1 \
+    libnspr4 \
+    libnss3 \
+    libudev1 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxkbcommon0 \
+    libxrandr2 \
     protobuf-compiler \
     git \
     jq \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js via fnm
-ARG NODE_VERSION
-ENV FNM_DIR="/root/.fnm"
-ENV PATH="${FNM_DIR}:${PATH}"
-RUN curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell \
-    && . ~/.bashrc \
-    && fnm install ${NODE_VERSION} \
-    && fnm default ${NODE_VERSION} \
-    && fnm use ${NODE_VERSION} \
-    && corepack enable
+# Install Node.js and npm for all users
+COPY --from=node /usr/local/ /usr/local/
 
 # Install Stellar CLI
 ARG STELLAR_CLI_VERSION
@@ -58,13 +65,13 @@ RUN cargo install --locked \
     cargo-release \
     cargo-binstall
 
-# Install cargo-nextest for faster tests
-RUN cargo binstall -y nextest
+RUN rustup component add clippy rustfmt
 
-# Verify installations
-RUN rustc --version && cargo --version && stellar --version && node --version && npm --version
+# Create the remote user and make the shared Rust installation writable
+RUN useradd --create-home --user-group --shell /bin/bash vscode \
+    && chown -R vscode:vscode "$CARGO_HOME" "$RUSTUP_HOME"
 
-# Create vscode user (devcontainers feature handles this, but ensure groups)
-RUN usermod -aG docker vscode 2>/dev/null || true
+# Verify the same user that runs post-create can access the tools
+RUN su -s /bin/bash vscode -c 'rustc --version && cargo --version && cargo clippy --version && cargo fmt --version && stellar --version && node --version && npm --version && rustup target list --installed | grep -Fx wasm32v1-none'
 
 WORKDIR /workspaces/mandacaru

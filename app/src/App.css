@@ -1,50 +1,52 @@
 :root {
-  /* Brand colors - Emerald/Green theme for Mandacaru */
-  --color-primary: #059669;
-  --color-primary-hover: #047857;
-  --color-primary-light: #d1fae5;
-  --color-primary-glow: rgba(5, 150, 105, 0.15);
+  color-scheme: dark;
 
-  --color-secondary: #374151;
-  --color-secondary-hover: #1f2937;
-  --color-secondary-light: #f3f4f6;
+  /* Brand colors - charcoal green with amber accents */
+  --color-primary: #e5a00d;
+  --color-primary-hover: #f0b52e;
+  --color-primary-light: #3b2b13;
+  --color-primary-glow: rgba(229, 160, 13, 0.18);
 
-  --color-warning: #d97706;
-  --color-warning-hover: #b45309;
-  --color-warning-light: #fef3c7;
+  --color-secondary: #a9b5ad;
+  --color-secondary-hover: #d0d8d2;
+  --color-secondary-light: #1d2722;
 
-  --color-danger: #dc2626;
-  --color-danger-hover: #b91c1c;
-  --color-danger-light: #fee2e2;
+  --color-warning: #f59e0b;
+  --color-warning-hover: #fbbf24;
+  --color-warning-light: #78350f;
 
-  --color-info: #2563eb;
-  --color-info-hover: #1d4ed8;
-  --color-info-light: #dbeafe;
+  --color-danger: #ef4444;
+  --color-danger-hover: #f87171;
+  --color-danger-light: #7f1d1d;
 
-  --color-success: #16a34a;
-  --color-success-hover: #15803d;
-  --color-success-light: #dcfce7;
+  --color-info: #6ea8a0;
+  --color-info-hover: #8bc0b8;
+  --color-info-light: #1a3732;
+
+  --color-success: #22c55e;
+  --color-success-hover: #4ade80;
+  --color-success-light: #14532d;
 
   /* Surface colors */
-  --bg-primary: #ffffff;
-  --bg-secondary: #f8fafc;
-  --bg-tertiary: #f1f5f9;
-  --bg-card: #ffffff;
-  --bg-card-hover: #f8fafc;
-  --bg-input: #ffffff;
-  --bg-overlay: rgba(15, 23, 42, 0.5);
+  --bg-primary: #0b100d;
+  --bg-secondary: #111815;
+  --bg-tertiary: #1d2722;
+  --bg-card: #111815;
+  --bg-card-hover: #18221c;
+  --bg-input: #0b100d;
+  --bg-overlay: rgba(0, 0, 0, 0.7);
 
   /* Text colors */
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #94a3b8;
-  --text-inverse: #ffffff;
-  --text-muted: #cbd5e1;
+  --text-primary: #e5e7eb;
+  --text-secondary: #a9b5ad;
+  --text-tertiary: #77857c;
+  --text-inverse: #0b100d;
+  --text-muted: #77857c;
 
   /* Border colors */
-  --border-light: #e2e8f0;
-  --border-medium: #cbd5e1;
-  --border-focus: #059669;
+  --border-light: #26332b;
+  --border-medium: #37453c;
+  --border-focus: #e5a00d;
 
   /* Shadows */
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.03);
@@ -85,14 +87,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-primary: #10b981;
-    --color-primary-hover: #34d399;
-    --color-primary-light: #064e3b;
-    --color-primary-glow: rgba(16, 185, 129, 0.15);
+    --color-primary: #e5a00d;
+    --color-primary-hover: #f0b52e;
+    --color-primary-light: #3b2b13;
+    --color-primary-glow: rgba(229, 160, 13, 0.18);
 
-    --color-secondary: #9ca3af;
-    --color-secondary-hover: #d1d5db;
-    --color-secondary-light: #1e293b;
+    --color-secondary: #a9b5ad;
+    --color-secondary-hover: #d0d8d2;
+    --color-secondary-light: #1d2722;
 
     --color-warning: #f59e0b;
     --color-warning-hover: #fbbf24;
@@ -102,31 +104,31 @@
     --color-danger-hover: #f87171;
     --color-danger-light: #7f1d1d;
 
-    --color-info: #3b82f6;
-    --color-info-hover: #60a5fa;
-    --color-info-light: #1e3a5f;
+    --color-info: #6ea8a0;
+    --color-info-hover: #8bc0b8;
+    --color-info-light: #1a3732;
 
     --color-success: #22c55e;
     --color-success-hover: #4ade80;
     --color-success-light: #14532d;
 
-    --bg-primary: #0f172a;
-    --bg-secondary: #111827;
-    --bg-tertiary: #1e293b;
-    --bg-card: #1e293b;
-    --bg-card-hover: #334155;
-    --bg-input: #1e293b;
+    --bg-primary: #0b100d;
+    --bg-secondary: #111815;
+    --bg-tertiary: #1d2722;
+    --bg-card: #111815;
+    --bg-card-hover: #18221c;
+    --bg-input: #0b100d;
     --bg-overlay: rgba(0, 0, 0, 0.7);
 
-    --text-primary: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-tertiary: #64748b;
-    --text-inverse: #0f172a;
-    --text-muted: #475569;
+    --text-primary: #e5e7eb;
+    --text-secondary: #a9b5ad;
+    --text-tertiary: #77857c;
+    --text-inverse: #0b100d;
+    --text-muted: #77857c;
 
-    --border-light: #334155;
-    --border-medium: #475569;
-    --border-focus: #10b981;
+    --border-light: #26332b;
+    --border-medium: #37453c;
+    --border-focus: #e5a00d;
   }
 }
 

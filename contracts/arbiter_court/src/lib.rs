@@ -1,8 +1,15 @@
 #![no_std]
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
-    Symbol, Vec,
+    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error,
+    symbol_short, Address, BytesN, Env, Symbol, Vec,
 };
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum CourtError {
+    CaseNotFound = 1,
+}
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,6 +41,53 @@ pub enum CaseStatus {
 
 #[contract]
 pub struct ArbiterCourtContract;
+
+// Five seconds per ledger is only an estimate, not a time guarantee.
+fn case_ttl(env: &Env, deadline: u64) -> u32 {
+    let remaining = deadline.saturating_sub(env.ledger().timestamp());
+    let estimate = remaining
+        .div_ceil(5)
+        .saturating_mul(2)
+        .saturating_add(5000)
+        .max(10000);
+    estimate.min(u64::from(env.storage().max_ttl())) as u32
+}
+
+fn extend_case_ttl(env: &Env, case_id: u64, case: &Case) {
+    let target = case_ttl(env, case.dispute_deadline);
+    env.storage()
+        .persistent()
+        .extend_ttl(&case_id, target, target);
+}
+
+fn extend_instance_ttl(env: &Env) {
+    let max_ttl = env.storage().max_ttl();
+    env.storage()
+        .instance()
+        .extend_ttl(1000.min(max_ttl), 2_000_000.min(max_ttl));
+}
+
+// SDK storage get returns None only for a missing key; host and conversion errors
+// propagate rather than falling back to an older value.
+fn load_case(env: &Env, case_id: u64) -> (Case, bool) {
+    if let Some(case) = env.storage().persistent().get(&case_id) {
+        (case, true)
+    } else {
+        let case = env
+            .storage()
+            .instance()
+            .get(&case_id)
+            .unwrap_or_else(|| panic_with_error!(env, CourtError::CaseNotFound));
+        (case, false)
+    }
+}
+
+fn save_case(env: &Env, case_id: u64, case: &Case) {
+    env.storage().persistent().set(&case_id, case);
+    extend_case_ttl(env, case_id, case);
+    // Also remove stale legacy copies when persistent was already authoritative.
+    env.storage().instance().remove(&case_id);
+}
 
 #[contractimpl]
 impl ArbiterCourtContract {
@@ -79,6 +133,7 @@ impl ArbiterCourtContract {
         env.storage()
             .instance()
             .set(&symbol_short!("wlocked"), &false);
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     // Kept for backward compatibility but does nothing
@@ -109,6 +164,11 @@ impl ArbiterCourtContract {
     #[allow(deprecated)]
     pub fn lock_wiring(env: Env) {
         Self::check_admin_auth(&env);
+        let _escrow: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("escrow"))
+            .unwrap();
         env.storage()
             .instance()
             .set(&symbol_short!("wlocked"), &true);
@@ -127,6 +187,7 @@ impl ArbiterCourtContract {
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     /// Intencional: permitido após lock_wiring. O quadro de árbitros pode ser ajustado sem redeploy; a segurança depende do admin.
@@ -153,6 +214,38 @@ impl ArbiterCourtContract {
             .get(&symbol_short!("arbiters"))
             .unwrap();
         arbiters.contains(&arbiter)
+    }
+
+    pub fn get_arbiters(env: Env) -> Vec<Address> {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&symbol_short!("arbiters"))
+            .unwrap()
+    }
+
+    pub fn get_evidence_window_secs(env: Env) -> u64 {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&symbol_short!("ewindow"))
+            .unwrap()
+    }
+
+    pub fn is_wiring_locked(env: Env) -> bool {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&symbol_short!("wlocked"))
+            .unwrap()
+    }
+
+    pub fn is_escrow_bound(env: Env) -> bool {
+        extend_instance_ttl(&env);
+        env.storage()
+            .instance()
+            .get(&symbol_short!("wired"))
+            .unwrap()
     }
 
     /// Intencional: permitido após lock_wiring, pelo mesmo motivo de add_arbiter.
@@ -204,6 +297,7 @@ impl ArbiterCourtContract {
         seller: Address,
         amount: i128,
     ) -> u64 {
+        assert!(buyer != seller, "Buyer and seller must be different");
         let escrow: Address = env
             .storage()
             .instance()
@@ -267,9 +361,9 @@ impl ArbiterCourtContract {
             split_bps: Option::None,
         };
 
-        // Use u64 directly as instance storage key
-        env.storage().instance().set(&case_id, &case);
-        env.storage().instance().extend_ttl(1000, 2000);
+        // Store cases in persistent storage so high-volume disputes do not grow the instance entry.
+        env.storage().persistent().set(&case_id, &case);
+        extend_case_ttl(&env, case_id, &case);
         #[allow(deprecated)]
         env.events().publish(
             (Symbol::new(&env, "CaseOpened"),),
@@ -285,7 +379,7 @@ impl ArbiterCourtContract {
     }
 
     pub fn submit_evidence(env: Env, case_id: u64, caller: Address, evidence_hash: BytesN<32>) {
-        let case: Case = env.storage().instance().get(&case_id).unwrap();
+        let (case, _) = load_case(&env, case_id);
         assert!(matches!(case.status, CaseStatus::Open), "Case not open");
         let ledger_timestamp = env.ledger().timestamp();
         assert!(
@@ -305,13 +399,11 @@ impl ArbiterCourtContract {
             (case_id, evidence_hash, caller),
         );
         // Evidence stored off-chain; on-chain we just validate window and emit event
-        env.storage().instance().set(&case_id, &case);
-        // Extend TTL for the case entry
-        env.storage().instance().extend_ttl(1000, 2000);
+        save_case(&env, case_id, &case);
     }
 
     pub fn rule(env: Env, case_id: u64, split_bps: u32) {
-        let mut case: Case = env.storage().instance().get(&case_id).unwrap();
+        let (mut case, _) = load_case(&env, case_id);
         assert!(matches!(case.status, CaseStatus::Open), "Case not open");
         let ledger_timestamp = env.ledger().timestamp();
         assert!(
@@ -328,8 +420,7 @@ impl ArbiterCourtContract {
         assert!(split_bps <= 10000, "Split exceeds 10000 bps");
         case.split_bps = Option::Some(split_bps);
         case.status = CaseStatus::Ruled;
-        env.storage().instance().set(&case_id, &case);
-        env.storage().instance().extend_ttl(1000, 2000);
+        save_case(&env, case_id, &case);
 
         // Record reputation for arbiter
         let reputation: Address = env.storage().instance().get(&symbol_short!("rep")).unwrap();
@@ -351,7 +442,7 @@ impl ArbiterCourtContract {
     /// Expire dispute when deadline passes - default ruling: refund buyer (0 bps to seller)
     /// Intencional: sem auth. Qualquer um pode disparar a expiração após o prazo; o desfecho é fixo (reembolso ao comprador), então não há ganho para o chamador.
     pub fn expire_dispute(env: Env, case_id: u64) {
-        let mut case: Case = env.storage().instance().get(&case_id).unwrap();
+        let (mut case, _) = load_case(&env, case_id);
         assert!(matches!(case.status, CaseStatus::Open), "Case not open");
         let ledger_timestamp = env.ledger().timestamp();
         assert!(
@@ -362,8 +453,7 @@ impl ArbiterCourtContract {
         // Default ruling: 0 bps to seller (full refund to buyer)
         case.split_bps = Option::Some(0);
         case.status = CaseStatus::Ruled;
-        env.storage().instance().set(&case_id, &case);
-        env.storage().instance().extend_ttl(1000, 2000);
+        save_case(&env, case_id, &case);
 
         let escrow: Address = env
             .storage()
@@ -374,8 +464,14 @@ impl ArbiterCourtContract {
     }
 
     pub fn get_case(env: Env, case_id: u64) -> Case {
-        let case: Case = env.storage().instance().get(&case_id).unwrap();
-        env.storage().instance().extend_ttl(1000, 2000);
+        let (case, persistent) = load_case(&env, case_id);
+        extend_instance_ttl(&env);
+        if persistent {
+            extend_case_ttl(&env, case_id, &case);
+        } else {
+            let target = case_ttl(&env, case.dispute_deadline);
+            env.storage().instance().extend_ttl(target, target);
+        }
         case
     }
 
@@ -431,6 +527,10 @@ pub trait ArbiterCourtClientTrait {
     fn rule(env: Env, case_id: &u64, split_bps: &u32);
     fn expire_dispute(env: Env, case_id: &u64);
     fn get_case(env: Env, case_id: &u64) -> Case;
+    fn get_arbiters(env: Env) -> Vec<Address>;
+    fn get_evidence_window_secs(env: Env) -> u64;
+    fn is_wiring_locked(env: Env) -> bool;
+    fn is_escrow_bound(env: Env) -> bool;
 }
 
 #[cfg(test)]
@@ -525,7 +625,23 @@ mod test {
 
         #[contractimpl]
         impl MockEscrowContract {
-            pub fn resolve(_env: Env, _deal_id: BytesN<32>, _split_bps: u32) {}
+            pub fn resolve(env: Env, deal_id: BytesN<32>, split_bps: u32) {
+                env.storage().instance().set(&deal_id, &split_bps);
+            }
+        }
+    }
+
+    mod failing_escrow {
+        use soroban_sdk::{contract, contractimpl, BytesN, Env};
+
+        #[contract]
+        pub struct FailingEscrow;
+
+        #[contractimpl]
+        impl FailingEscrow {
+            pub fn resolve(_env: Env, _deal_id: BytesN<32>, _split_bps: u32) {
+                panic!("resolve failed");
+            }
         }
     }
 
@@ -562,6 +678,10 @@ mod test {
         fn rule(env: Env, case_id: &u64, split_bps: &u32);
         fn expire_dispute(env: Env, case_id: &u64);
         fn get_case(env: Env, case_id: &u64) -> Case;
+        fn get_arbiters(env: Env) -> Vec<Address>;
+        fn get_evidence_window_secs(env: Env) -> u64;
+        fn is_wiring_locked(env: Env) -> bool;
+        fn is_escrow_bound(env: Env) -> bool;
     }
 
     fn setup(env: &Env) -> (Address, Address, Address, Address, Address) {
@@ -591,6 +711,304 @@ mod test {
         (admin, reputation_id, escrow, arbiter, court_id)
     }
 
+    fn legacy_fixture(env: &Env) -> (Address, Address, Address, Case) {
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1000);
+        let admin = Address::generate(env);
+        let reputation = mock_reputation::MockReputationContract.register(env, None, (&admin,));
+        let escrow = mock_escrow::MockEscrowContract.register(env, None, ());
+        let court =
+            ArbiterCourtContract.register(env, None, (&admin, &reputation, &3600_u64, &86400_u64));
+        TestMockReputationClient::new(env, &reputation)
+            .set_writers(&Vec::from_array(env, [court.clone()]));
+        TestArbiterCourtClient::new(env, &court).bind_escrow(&escrow);
+        let case = Case {
+            deal_id: BytesN::from_array(env, &[42; 32]),
+            buyer: Address::generate(env),
+            seller: Address::generate(env),
+            amount: 1000,
+            arbiter: Address::generate(env),
+            evidence_window_end: 4600,
+            dispute_deadline: 87400,
+            status: CaseStatus::Open,
+            split_bps: None,
+        };
+        (court, reputation, escrow, case)
+    }
+
+    fn seed_legacy(env: &Env, court: &Address, id: u64, case: &Case) {
+        env.as_contract(court, || env.storage().instance().set(&id, case));
+    }
+
+    #[test]
+    fn test_case_ttl_estimate_and_saturation() {
+        let env = Env::default();
+        let (court, _, _, _) = legacy_fixture(&env);
+        env.as_contract(&court, || {
+            let max = env.storage().max_ttl();
+            assert_eq!(case_ttl(&env, 87400), 39_560.min(max));
+            assert_eq!(case_ttl(&env, 87401), 39_562.min(max));
+            assert_eq!(case_ttl(&env, 1000), 10_000.min(max));
+            assert_eq!(case_ttl(&env, 0), 10_000.min(max));
+            assert_eq!(case_ttl(&env, u64::MAX), max);
+        });
+    }
+
+    #[test]
+    fn test_case_ttl_new_and_legacy_access_and_write() {
+        use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+        let env = Env::default();
+        let (court, _, _, case) = legacy_fixture(&env);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        client.add_arbiter(&case.arbiter);
+        let id = client.open_case(&case.deal_id, &case.buyer, &case.seller, &case.amount);
+        let ttl = || env.as_contract(&court, || env.storage().persistent().get_ttl(&id));
+        assert_eq!(ttl(), 39_560);
+        env.ledger()
+            .set_sequence_number(env.ledger().sequence() + 100);
+        assert_eq!(ttl(), 39_460);
+        client.get_case(&id);
+        assert_eq!(ttl(), 39_560);
+        client.submit_evidence(&id, &case.buyer, &BytesN::from_array(&env, &[9; 32]));
+        assert_eq!(ttl(), 39_560);
+
+        // The legacy instance is live and below the new target.
+        let instance_ttl = env.as_contract(&court, || env.storage().instance().get_ttl());
+        assert!(instance_ttl < 39_560);
+        seed_legacy(&env, &court, 7, &case);
+        assert_eq!(client.get_case(&7), case);
+        assert_eq!(
+            env.as_contract(&court, || env.storage().instance().get_ttl()),
+            39_560
+        );
+        assert_storage(&env, &court, 7, Some(case.clone()), None);
+        client.submit_evidence(&7, &case.buyer, &BytesN::from_array(&env, &[9; 32]));
+        assert_eq!(
+            env.as_contract(&court, || env.storage().persistent().get_ttl(&7_u64)),
+            39_560
+        );
+        assert_storage(&env, &court, 7, None, Some(case));
+    }
+
+    #[test]
+    fn test_case_ttl_reduced_network_limit() {
+        use soroban_sdk::testutils::storage::Persistent as _;
+        let env = Env::default();
+        let (court, _, _, case) = legacy_fixture(&env);
+        env.ledger().set_max_entry_ttl(20_001);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        seed_legacy(&env, &court, 7, &case);
+        client.submit_evidence(&7, &case.buyer, &BytesN::from_array(&env, &[9; 32]));
+        assert_eq!(
+            env.as_contract(&court, || env.storage().persistent().get_ttl(&7_u64)),
+            20_001
+        );
+        env.ledger()
+            .set_sequence_number(env.ledger().sequence() + 1);
+        client.get_case(&7);
+        assert_eq!(
+            env.as_contract(&court, || env.storage().persistent().get_ttl(&7_u64)),
+            20_001
+        );
+        env.ledger().set_min_persistent_entry_ttl(500);
+        env.ledger().set_max_entry_ttl(3_000);
+        seed_legacy(&env, &court, 8, &case);
+        client.submit_evidence(&8, &case.buyer, &BytesN::from_array(&env, &[9; 32]));
+        assert_eq!(
+            env.as_contract(&court, || env.storage().persistent().get_ttl(&8_u64)),
+            3_000
+        );
+    }
+
+    #[test]
+    fn test_legacy_read_preserves_previous_instance_extension() {
+        use soroban_sdk::testutils::storage::Instance as _;
+        let env = Env::default();
+        let (court, _, _, case) = legacy_fixture(&env);
+        seed_legacy(&env, &court, 7, &case);
+        let ttl = env.as_contract(&court, || env.storage().instance().get_ttl());
+        env.ledger()
+            .set_sequence_number(env.ledger().sequence() + ttl - 500);
+        TestArbiterCourtClient::new(&env, &court).get_case(&7);
+        assert_eq!(
+            env.as_contract(&court, || env.storage().instance().get_ttl()),
+            2_000_000
+        );
+    }
+
+    fn assert_storage(
+        env: &Env,
+        court: &Address,
+        id: u64,
+        legacy: Option<Case>,
+        persistent: Option<Case>,
+    ) {
+        env.as_contract(court, || {
+            assert_eq!(env.storage().instance().get::<_, Case>(&id), legacy);
+            assert_eq!(env.storage().persistent().get::<_, Case>(&id), persistent);
+        });
+    }
+
+    #[test]
+    fn test_legacy_read_and_evidence_migration() {
+        let env = Env::default();
+        let (court, _, _, case) = legacy_fixture(&env);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        seed_legacy(&env, &court, 7, &case);
+        assert_eq!(client.get_case(&7), case);
+        assert_storage(&env, &court, 7, Some(case.clone()), None);
+        client.submit_evidence(&7, &case.buyer, &BytesN::from_array(&env, &[9; 32]));
+        assert_storage(&env, &court, 7, None, Some(case.clone()));
+        assert_eq!(client.get_case(&7), case);
+    }
+
+    #[test]
+    fn test_legacy_rule_and_expire_migrate_with_effects() {
+        let env = Env::default();
+        let (court, reputation, escrow, case) = legacy_fixture(&env);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        seed_legacy(&env, &court, 7, &case);
+        let mut other = case.clone();
+        other.deal_id = BytesN::from_array(&env, &[43; 32]);
+        seed_legacy(&env, &court, 8, &other);
+        env.ledger().set_timestamp(4601);
+        client.rule(&7, &6000);
+        let mut ruled = case.clone();
+        ruled.status = CaseStatus::Ruled;
+        ruled.split_bps = Some(6000);
+        assert_storage(&env, &court, 7, None, Some(ruled));
+        env.as_contract(&escrow, || {
+            assert_eq!(
+                env.storage().instance().get::<_, u32>(&case.deal_id),
+                Some(6000)
+            )
+        });
+        env.as_contract(&reputation, || {
+            let stats: mock_reputation::ReputationStats = env
+                .storage()
+                .persistent()
+                .get(&mock_reputation::DataKey::Stats(case.arbiter.clone()))
+                .unwrap();
+            assert_eq!(stats.disputed, 1);
+        });
+        env.ledger().set_timestamp(87401);
+        client.expire_dispute(&8);
+        let mut expired = other.clone();
+        expired.status = CaseStatus::Ruled;
+        expired.split_bps = Some(0);
+        assert_storage(&env, &court, 8, None, Some(expired));
+        env.as_contract(&escrow, || {
+            assert_eq!(
+                env.storage().instance().get::<_, u32>(&other.deal_id),
+                Some(0)
+            )
+        });
+    }
+
+    #[test]
+    fn test_persistent_precedence_and_stale_removal() {
+        let env = Env::default();
+        let (court, _, _, legacy) = legacy_fixture(&env);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        seed_legacy(&env, &court, 7, &legacy);
+        let mut current = legacy.clone();
+        current.amount = 2000;
+        current.status = CaseStatus::Ruled;
+        env.as_contract(&court, || env.storage().persistent().set(&7_u64, &current));
+        assert_eq!(client.get_case(&7), current);
+        assert!(client
+            .try_submit_evidence(&7, &legacy.buyer, &BytesN::from_array(&env, &[9; 32]))
+            .is_err());
+        assert_storage(&env, &court, 7, Some(legacy.clone()), Some(current.clone()));
+        current.status = CaseStatus::Open;
+        env.as_contract(&court, || env.storage().persistent().set(&7_u64, &current));
+        client.submit_evidence(&7, &current.seller, &BytesN::from_array(&env, &[9; 32]));
+        assert_storage(&env, &court, 7, None, Some(current));
+    }
+
+    #[test]
+    fn test_archived_persistent_remains_authoritative() {
+        use soroban_sdk::testutils::storage::Persistent as _;
+        let env = Env::default();
+        let (court, _, _, legacy) = legacy_fixture(&env);
+        seed_legacy(&env, &court, 7, &legacy);
+        let mut current = legacy.clone();
+        current.amount = 2000;
+        let ttl = env.as_contract(&court, || {
+            env.storage().persistent().set(&7_u64, &current);
+            env.storage().persistent().get_ttl(&7_u64)
+        });
+        env.ledger()
+            .set_sequence_number(env.ledger().sequence() + ttl + 1);
+        assert_eq!(
+            TestArbiterCourtClient::new(&env, &court).get_case(&7),
+            current
+        );
+        assert_storage(&env, &court, 7, Some(legacy), Some(current));
+    }
+
+    #[test]
+    fn test_failed_actions_do_not_migrate_or_change_effects() {
+        let env = Env::default();
+        let (court, reputation, _, case) = legacy_fixture(&env);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        seed_legacy(&env, &court, 7, &case);
+        let outsider = Address::generate(&env);
+        let hash = BytesN::from_array(&env, &[9; 32]);
+        assert!(client.try_submit_evidence(&7, &outsider, &hash).is_err());
+        assert!(client.try_rule(&7, &5000).is_err());
+        assert!(client.try_expire_dispute(&7).is_err());
+        assert_storage(&env, &court, 7, Some(case.clone()), None);
+        env.set_auths(&[]);
+        assert!(client.try_submit_evidence(&7, &case.buyer, &hash).is_err());
+        assert_storage(&env, &court, 7, Some(case.clone()), None);
+        env.mock_all_auths();
+        env.ledger().set_timestamp(4601);
+        assert!(client.try_rule(&7, &10001).is_err());
+        assert_storage(&env, &court, 7, Some(case.clone()), None);
+        let failing = failing_escrow::FailingEscrow.register(&env, None, ());
+        env.as_contract(&court, || {
+            env.storage()
+                .instance()
+                .set(&symbol_short!("escrow"), &failing)
+        });
+        assert!(client.try_rule(&7, &5000).is_err());
+        assert_storage(&env, &court, 7, Some(case.clone()), None);
+        env.as_contract(&reputation, || {
+            assert!(!env
+                .storage()
+                .persistent()
+                .has(&mock_reputation::DataKey::Stats(case.arbiter.clone())));
+        });
+        env.ledger().set_timestamp(87401);
+        assert!(client.try_expire_dispute(&7).is_err());
+        assert_storage(&env, &court, 7, Some(case), None);
+    }
+
+    #[test]
+    fn test_missing_and_invalid_persistent_do_not_fallback() {
+        let env = Env::default();
+        let (court, _, _, case) = legacy_fixture(&env);
+        let client = TestArbiterCourtClient::new(&env, &court);
+        let hash = BytesN::from_array(&env, &[9; 32]);
+        let not_found = soroban_sdk::Error::from_contract_error(CourtError::CaseNotFound as u32);
+        assert_eq!(client.try_get_case(&99), Err(Ok(not_found)));
+        assert_eq!(
+            client.try_submit_evidence(&99, &case.buyer, &hash),
+            Err(Ok(not_found))
+        );
+        assert_eq!(client.try_rule(&99, &5000), Err(Ok(not_found)));
+        assert_eq!(client.try_expire_dispute(&99), Err(Ok(not_found)));
+        seed_legacy(&env, &court, 7, &case);
+        env.as_contract(&court, || env.storage().persistent().set(&7_u64, &123_u32));
+        assert!(client.try_get_case(&7).is_err());
+        assert!(client.try_submit_evidence(&7, &case.buyer, &hash).is_err());
+        env.as_contract(&court, || {
+            assert_eq!(env.storage().instance().get::<_, Case>(&7_u64), Some(case));
+            assert_eq!(env.storage().persistent().get::<_, u32>(&7_u64), Some(123));
+        });
+    }
+
     #[test]
     fn test_open_case_assigns_arbiter() {
         let env = Env::default();
@@ -608,6 +1026,40 @@ mod test {
         assert_eq!(case.arbiter, arbiter);
         assert_eq!(case.amount, 1000);
         assert!(matches!(case.status, CaseStatus::Open));
+    }
+
+    #[test]
+    fn test_public_configuration_getters() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, _, _, arbiter, court_id) = setup(&env);
+        let client = TestArbiterCourtClient::new(&env, &court_id);
+        let arbiters = client.get_arbiters();
+
+        assert_eq!(client.get_evidence_window_secs(), 3600);
+        assert!(client.is_wiring_locked());
+        assert!(client.is_escrow_bound());
+        assert_eq!(arbiters.len(), 1);
+        assert_eq!(arbiters.get(0), Some(arbiter));
+    }
+
+    #[test]
+    #[should_panic(expected = "Buyer and seller must be different")]
+    fn test_open_case_rejects_same_party() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let reputation_id = mock_reputation::MockReputationContract.register(&env, None, (&admin,));
+        let court_id = ArbiterCourtContract.register(
+            &env,
+            None,
+            (&admin, &reputation_id, &3600_u64, &86400_u64),
+        );
+        let court_client = TestArbiterCourtClient::new(&env, &court_id);
+        let escrow = Address::generate(&env);
+        court_client.bind_escrow(&escrow);
+        let party = Address::generate(&env);
+        court_client.open_case(&BytesN::from_array(&env, &[7u8; 32]), &party, &party, &1000);
     }
 
     #[test]

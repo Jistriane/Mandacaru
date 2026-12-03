@@ -9,6 +9,10 @@ for (const viewport of [
     await page.goto('/');
     await page.waitForLoadState('networkidle');
 
+    if (viewport.width === 390) {
+      await page.getByRole('button', { name: 'Abrir menu' }).click();
+    }
+
     for (const [name, path] of [
       ['Painel', '/'],
       ['Novo escrow', '/novo'],

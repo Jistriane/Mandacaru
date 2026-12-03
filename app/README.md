@@ -2,7 +2,9 @@
 
 > React 19 + TypeScript + Vite frontend for the Mandacaru composable escrow dApp on Soroban (Stellar).
 
-As mudanças locais de recibos e aritmética não foram implantadas ou migradas nem revalidadas on-chain; os contratos Futurenet registrados podem divergir.
+**Deploy Futurenet 2026-12-03:** nova geração implantada e wired; a geração anterior continua separada, sem migração de dados. Smoke passou em 4 leituras `version` e getters confirmaram token permitido, árbitro e locks. Fluxos completos com carteira real ainda não foram validados.
+
+> **Validação local 2026-12-03:** painel e tribunal leem configurações por getters públicos somente leitura. Testes locais: 215 Vitest, 17 testes do indexador e 21 E2E Chromium passaram; E2E usam mocks e não comprovam transações reais ou equivalência com o deploy.
 
 ## Stack
 
@@ -22,6 +24,9 @@ As mudanças locais de recibos e aritmética não foram implantadas ou migradas 
 - Contract IDs from Futurenet deployment (see `.env.example`)
 
 > **Rede:** Configurável via variáveis de ambiente (`VITE_NETWORK`, `VITE_RPC_URL`, `VITE_NETWORK_PASSPHRASE`). Default: **Futurenet** (onde os contratos estão deployados).
+> O nome mostrado no cabeçalho e no rodapé é apenas o valor configurado de
+> `VITE_NETWORK`: ele não verifica carteira, RPC nem contratos. Configure RPC,
+> Horizon, passphrase, IDs e token para a mesma rede.
 
 ### Installation
 
@@ -47,11 +52,11 @@ VITE_RPC_URL=https://rpc-futurenet.stellar.org
 VITE_HORIZON_URL=https://horizon-futurenet.stellar.org
 VITE_NETWORK_PASSPHRASE=Test SDF Future Network ; October 2022
 
-# Contract addresses (populated after caatinga deploy; redeploy Futurenet de 2026-12-01, per caatinga.artifacts.json)
-VITE_ESCROW_CORE=CBXJH4VDOMSFA4CUCWWC6CK5CKXYURQV3OVHOGI2RYSILGHUTTGNGFUF
-VITE_ARBITER_COURT=CBXBP4C5TD4KXDZLMYUR5LYLHMYPSHFWKG2CDI24HG7XUNM4ZO6GA2SR
-VITE_RECEIPT_TOKEN=CDGVMOH4UXN26AWFUPFJSBIXERMPOMZNOGKCQT4SSVR7MENAMUQUSXTL
-VITE_REPUTATION=CBHNQRSZ7QZLUCNZA5LXZOCGXVSDA7HV6HZOREYBUXFQUNBDH7A4ARFM
+# Contract addresses (Futurenet deploy 2026-12-03; previous generation remains separate)
+VITE_ESCROW_CORE=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3
+VITE_ARBITER_COURT=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62
+VITE_RECEIPT_TOKEN=CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE
+VITE_REPUTATION=CCIQKO4FCSXA5ZKYT5ZEKTR4FH75DOCCBJKTCACNS3VDLIGVGFSBEDFZ
 
 # WalletConnect Project ID (get from https://cloud.walletconnect.com)
 VITE_WALLETCONNECT_PROJECT_ID=your-walletconnect-project-id
@@ -67,6 +72,10 @@ VITE_USDC_TOKEN=
 ```
 
 O token precisa estar liberado no contrato (`escrow_core.set_token_allowed`), senão `create_deal` falha com `Token not allowed`.
+O fallback XLM SAC só é usado quando nome e passphrase configurados são da
+Futurenet. Em outra rede ou com configurações divergentes, defina
+`VITE_USDC_TOKEN` com um ID de contrato válido. A validação do ID não confirma
+rede, permissão no escrow nem decimais do token.
 
 ### Development
 
@@ -77,7 +86,7 @@ npm run dev
 # Run unit tests
 npm run test:run
 
-# Run E2E tests (servidor dedicado em 127.0.0.1:5198; rode `npx playwright install chromium` na primeira vez)
+# Run E2E tests (Chromium é instalado pelo post-create; fora do devcontainer, rode `npx playwright install chromium` uma vez)
 npm run test:e2e
 
 # Build for production
@@ -118,15 +127,21 @@ As ações abaixo têm suporte na UI ou nos helpers, conforme indicado; a cobert
 
 Rotas: `/` (`Painel`), `/novo`, `/tribunal`, `/recibos`, `/reputacao` e `/deals/:id` (`DealNaoEncontrado`, que consulta e exibe o deal quando encontrado). `DisputeFlow` é modal, não rota.
 
+Na página de deal por ID, consultas e atualizações antigas não substituem o
+deal da rota atual; uma falha de atualização após ação ou disputa preserva o
+card e permite tentar novamente. Isso não determina o resultado de uma
+transação cuja confirmação seja desconhecida.
+
 ### Contract Integration
 
 Located in `src/lib/contracts.ts`:
 - Helpers escritos à mão para os 4 contratos. Os bindings gerados em `src/contracts/generated/` não são importados.
 - RPC simulation and transaction submission
-- Transações usam conta Horizon, `simulateTransaction`, `assembleTransaction` com a simulação, assinatura e polling do RPC. `createDeal` usa o ID do retorno confirmado, não da simulação.
+- Transações usam conta Horizon, `simulateTransaction`, `assembleTransaction` com a simulação, assinatura e polling do RPC. Antes do envio, o corpo XDR devolvido pela carteira é comparado ao corpo preparado; assinaturas podem ser adicionadas, mas qualquer alteração do corpo interrompe o fluxo. Essa comparação não verifica assinaturas nem comprova compatibilidade com carteiras reais. `createDeal` usa o ID do retorno confirmado, não da simulação.
 - Sem indexador, `getDealsForUser` e `getCaseIdByDealId` consultam eventos desde `getHealth().oldestLedger`, em páginas de até 200; eventos fora da retenção não aparecem. O Tribunal varre IDs 0–49 e pode interromper em erro ou leitura indisponível.
 - Com indexador opt-in, Painel e Tribunal descobrem IDs por eventos persistidos e leem estado atual no RPC. O card consulta `/cases` pelo deal e verifica o caso no RPC; pode abri-lo com aviso mesmo com cobertura parcial ou atraso. Ausência no índice não prova inexistência; o Tribunal permite consulta direta por ID. Sem índice, o card consulta eventos RPC. Falhas do índice não fazem fallback silencioso.
-- `Novo` valida chaves públicas G distintas, carteira do comprador, valor positivo com até 7 casas e limite i128, e prazo inteiro de 1–365 dias baseado no relógio local. Prévia da taxa efetiva e do líquido indisponível; token configurado, decimais não consultados.
+- `Novo` valida chaves públicas G distintas, carteira do comprador, valor positivo dentro do limite i128 e prazo inteiro de 1–365 dias baseado no relógio local. Consulta os decimais do token configurado via RPC (0–255), bloqueia a criação se indisponíveis e reconsulta antes de enviar; conversão usa `BigInt` e rejeita casas excedentes. A consulta não garante que os metadados permaneçam imutáveis nem confirma a rede ou permissão do token. Cards exibem unidades mínimas enquanto os decimais não estão disponíveis e permitem repetir a consulta após falha, sem bloquear ações do deal. Prévia da taxa efetiva e do líquido indisponível.
+- Na criação, ações do deal e disputa, mudanças de carteira observadas pela interface durante revalidação, preparação ou assinatura interrompem o fluxo antes do envio. Isso não cancela uma transação já enviada nem comprova que a carteira reporte todas as mudanças; fluxos com carteiras reais permanecem pendentes.
 
 ### Indexador opcional
 
@@ -153,7 +168,7 @@ No código local, `release`, refund e `resolve` não alteram os recibos; cancela
 npm run test:run
 ```
 
-**Validação atual por outro executor, com Node 22.23.5:** `npm run test:run` 130/130; `node --test indexer/*.test.mjs` 17/17. `npm run lint` passou sem avisos e `npm run build` passou com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental. Registro anterior: 129 Vitest e 17 testes Node do indexador.
+Em 2026-12-03, `npm run test:run` passou com 215 testes; `node --test indexer/*.test.mjs` passou com 17. `npm run lint` passou sem avisos e `npm run build` passou com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental.
 
 ### E2E Tests (Playwright)
 
@@ -161,7 +176,7 @@ npm run test:run
 npm run test:e2e
 ```
 
-**Validação atual por outro executor:** suite padrão 21/21 e isolada 7/7. Registro anterior: 21 padrão e 7 isolados. A padrão usa localhost dedicado (`127.0.0.1:5198`), RPC e Horizon `.invalid` e fixture que bloqueia tráfego externo. E2E usam mocks locais e não provam transações reais.
+**Validação local em 2026-12-03:** suite Chromium padrão 21/21 e isolada 7/7. A padrão usa localhost dedicado (`127.0.0.1:5198`), RPC e Horizon `.invalid` e fixture que bloqueia tráfego externo. E2E usam mocks locais e não provam transações reais.
 
 ```bash
 npx playwright test --config e2e/isolated.config.ts

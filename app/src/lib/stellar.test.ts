@@ -70,4 +70,42 @@ describe('transaction submission', () => {
     await expect(signAndSubmitHelper(tx(), address, sign)).rejects.toThrow('restoration');
     expect(sign).not.toHaveBeenCalled();
   });
+
+  it('does not send if the signing callback rejects', async () => {
+    const rejectSign = vi.fn().mockRejectedValue(new Error('Carteira alterada'));
+    await expect(signAndSubmitHelper(tx(), address, rejectSign)).rejects.toThrow('Carteira alterada');
+    expect(rpc.sendTransaction).not.toHaveBeenCalled();
+    expect(rpc.getTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each(['operação', 'sequência', 'taxa'])('não envia transação retornada com %s alterada', async (field) => {
+    const signAltered = async (encoded: string) => {
+      const envelope = xdr.TransactionEnvelope.fromXDR(encoded, 'base64');
+      const body = envelope.v1().tx();
+      if (field === 'operação') body.operations()[0].body().invokeHostFunctionOp().hostFunction().invokeContract().functionName('different');
+      if (field === 'sequência') body.seqNum(xdr.Int64.fromString('125'));
+      if (field === 'taxa') body.fee(body.fee() + 100);
+      return { signedTxXdr: envelope.toXDR('base64') };
+    };
+    await expect(signAndSubmitHelper(tx(), address, signAltered))
+      .rejects.toThrow('transação diferente da preparada');
+    expect(rpc.sendTransaction).not.toHaveBeenCalled();
+    expect(rpc.getTransaction).not.toHaveBeenCalled();
+  });
+
+  it('aceita assinatura simulada adicionada ao corpo preparado', async () => {
+    vi.mocked(rpc.sendTransaction).mockResolvedValue({ status: 'PENDING', hash: 'abc' } as never);
+    vi.mocked(rpc.getTransaction).mockResolvedValue({ status: 'SUCCESS', txHash: 'abc' } as never);
+    await signAndSubmitHelper(tx(), address, async (encoded) => {
+      const envelope = xdr.TransactionEnvelope.fromXDR(encoded, 'base64');
+      envelope.v1().signatures([new xdr.DecoratedSignature({ hint: Buffer.alloc(4), signature: Buffer.alloc(64) })]);
+      return { signedTxXdr: envelope.toXDR('base64') };
+    });
+    expect(vi.mocked(rpc.sendTransaction).mock.calls[0][0].signatures).toHaveLength(1);
+  });
+
+  it('não envia XDR inválido retornado pela carteira', async () => {
+    await expect(signAndSubmitHelper(tx(), address, async () => ({ signedTxXdr: 'inválido' }))).rejects.toThrow();
+    expect(rpc.sendTransaction).not.toHaveBeenCalled();
+  });
 });

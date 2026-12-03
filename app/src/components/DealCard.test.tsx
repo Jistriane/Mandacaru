@@ -1,13 +1,14 @@
 // Unit tests for DealCard component
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DealCard } from './DealCard';
+import { useTokenDecimals } from '../lib/useTokenDecimals';
 import type { Deal, DealState } from '../types/contracts';
 
 // Define mocks using vi.hoisted to avoid hoisting issues
 const { mockFundDeal, mockMarkDelivered, mockReleaseDeal, mockDisputeDeal,
-  mockExpireDeal, mockCancelDeal, mockIsContractsConfigured, mockSignTransaction } = vi.hoisted(() => ({
+  mockExpireDeal, mockCancelDeal, mockIsContractsConfigured, mockSignTransaction, mockDecimals } = vi.hoisted(() => ({
   mockFundDeal: vi.fn().mockResolvedValue(undefined),
   mockMarkDelivered: vi.fn().mockResolvedValue(undefined),
   mockReleaseDeal: vi.fn().mockResolvedValue(undefined),
@@ -16,6 +17,7 @@ const { mockFundDeal, mockMarkDelivered, mockReleaseDeal, mockDisputeDeal,
   mockCancelDeal: vi.fn().mockResolvedValue(undefined),
   mockIsContractsConfigured: vi.fn().mockReturnValue(true),
   mockSignTransaction: vi.fn().mockResolvedValue({ signedTxXdr: 'signed-xdr' }),
+  mockDecimals: vi.fn().mockResolvedValue(7),
 }));
 
 // Mock the contracts module
@@ -27,6 +29,7 @@ vi.mock('../lib/contracts', () => ({
   expireDeal: mockExpireDeal,
   cancelDeal: mockCancelDeal,
   isContractsConfigured: mockIsContractsConfigured,
+  getTokenDecimals: mockDecimals,
 }));
 
 // Mock WalletContext
@@ -56,9 +59,10 @@ describe('DealCard', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockDecimals.mockReset().mockResolvedValue(7);
   });
 
-  it('renders deal information correctly', () => {
+  it('renders deal information correctly', async () => {
     const deal = createMockDeal();
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
 
@@ -66,7 +70,86 @@ describe('DealCard', () => {
     expect(screen.getByText(/0x0123/i)).toBeInTheDocument(); // deal ID prefix
     expect(screen.getByText(/^comprador$/i)).toBeInTheDocument();
     expect(screen.getByText(/^vendedor/i)).toBeInTheDocument();
-    expect(screen.getByText(/1\.0000000 \(token do deal\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/1\.0000000 \(token do deal\)/i)).toBeInTheDocument();
+  });
+
+  it('exibe unidades mínimas durante consulta e erro sem bloquear ações', async () => {
+    let reject!: (e: Error) => void;
+    mockDecimals.mockReturnValueOnce(new Promise((_, r) => { reject = r }));
+    const deal = createMockDeal({ state: { Created: null } });
+    render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={mockOnAction} />);
+    expect(screen.getByText('10000000 unidades mínimas')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Financiar deal' })).toBeEnabled();
+    await act(async () => reject(new Error('RPC offline')));
+    expect(screen.getByText(/Decimais indisponíveis: RPC offline/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Financiar deal' }));
+    expect(mockFundDeal).toHaveBeenCalled();
+  });
+
+  it('reconsulta decimais somente no card solicitado e mantém as ações disponíveis', async () => {
+    let resolve!: (n: number) => void;
+    mockDecimals.mockRejectedValueOnce(new Error('RPC offline'))
+      .mockResolvedValueOnce(7)
+      .mockReturnValueOnce(new Promise((r) => { resolve = r }));
+    const first = createMockDeal({ state: { Created: null } });
+    const second = createMockDeal({ id: '0x9876543210abcdef', token: 'outro' });
+    render(<>
+      <DealCard deal={first} address={first.buyer} isBuyer isSeller={false} onAction={mockOnAction} />
+      <DealCard deal={second} address={second.buyer} isBuyer isSeller={false} onAction={mockOnAction} />
+    </>);
+    const [card1, card2] = screen.getAllByTestId('deal-card').map((card) => within(card));
+    expect(await card1.findByText(/Decimais indisponíveis: RPC offline/)).toBeInTheDocument();
+    expect(await card2.findByText('1.0000000 (token do deal)')).toBeInTheDocument();
+    await userEvent.click(card1.getByRole('button', { name: 'Consultar decimais novamente' }));
+    expect(card1.getByText('10000000 unidades mínimas')).toBeInTheDocument();
+    expect(card1.getByText('Consultando decimais do token.')).toBeInTheDocument();
+    expect(card1.getByRole('button', { name: 'Financiar deal' })).toBeEnabled();
+    expect(card2.getByText('1.0000000 (token do deal)')).toBeInTheDocument();
+    await act(async () => resolve(6));
+    expect(card1.getByText('10.000000 (token do deal)')).toBeInTheDocument();
+    expect(mockDecimals).toHaveBeenCalledTimes(3);
+  });
+
+  it('mantém unidades mínimas e permite tentar de novo após outra falha', async () => {
+    mockDecimals.mockRejectedValueOnce(new Error('primeira falha'))
+      .mockRejectedValueOnce(new Error('segunda falha'))
+      .mockResolvedValueOnce(6);
+    const deal = createMockDeal();
+    render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={mockOnAction} />);
+    expect(await screen.findByText(/primeira falha/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Consultar decimais novamente' }));
+    expect(await screen.findByText(/segunda falha/)).toBeInTheDocument();
+    expect(screen.getByText('10000000 unidades mínimas')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Consultar decimais novamente' }));
+    expect(await screen.findByText('10.000000 (token do deal)')).toBeInTheDocument();
+  });
+
+  it('ignora decimais antigos ao mudar o token', async () => {
+    let resolve!: (n: number) => void;
+    mockDecimals.mockReturnValueOnce(new Promise((r) => { resolve = r })).mockResolvedValue(6);
+    const deal = createMockDeal();
+    const { rerender } = render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={mockOnAction} />);
+    rerender(<DealCard deal={{ ...deal, token: 'outro' }} address={deal.buyer} isBuyer isSeller={false} onAction={mockOnAction} />);
+    expect(await screen.findByText('10.000000 (token do deal)')).toBeInTheDocument();
+    await act(async () => resolve(18));
+    expect(screen.getByText('10.000000 (token do deal)')).toBeInTheDocument();
+  });
+
+  it('consulta novamente sem reutilizar metadados ao reativar a consulta', async () => {
+    let resolve!: (n: number) => void;
+    mockDecimals.mockResolvedValueOnce(7)
+      .mockReturnValueOnce(new Promise((r) => { resolve = r }));
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useTokenDecimals('token', enabled),
+      { initialProps: { enabled: true } },
+    );
+    await waitFor(() => expect(result.current.metadata.status).toBe('ready'));
+    rerender({ enabled: false });
+    expect(result.current.metadata.status).toBe('loading');
+    rerender({ enabled: true });
+    expect(result.current.metadata.status).toBe('loading');
+    await act(async () => resolve(6));
+    expect(result.current.metadata).toEqual({ token: 'token', status: 'ready', decimals: 6 });
   });
 
   it('shows correct state badge for each state', () => {
@@ -120,16 +203,65 @@ describe('DealCard', () => {
     expect(onAction).toHaveBeenCalledWith('cancel', deal.id);
   });
 
-  it('reports a cancellation failure and requests a refresh', async () => {
+  it('reports a cancellation failure and requests reconciliation', async () => {
     mockCancelDeal.mockRejectedValueOnce(new Error('recusada'));
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const deal = createMockDeal({ state: { Created: null } });
     const onAction = vi.fn();
     render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
     await userEvent.click(screen.getByRole('button', { name: /cancelar deal/i }));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('recusada')));
-    expect(onAction).toHaveBeenCalledWith('done', deal.id);
-    alertSpy.mockRestore();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/recusada/i));
+    expect(onAction).toHaveBeenCalledWith('failed', deal.id);
+    expect(onAction).not.toHaveBeenCalledWith('done', deal.id);
+  });
+
+  it.each(['preparação', 'assinatura', 'desmontagem'])(
+    'interrompe a ação após mudança de carteira ou %s', async (fase) => {
+      let resolve!: () => void;
+      const pending = new Promise<void>((r) => { resolve = r; });
+      const sent = vi.fn();
+      mockFundDeal.mockImplementationOnce(async (_id, sign) => {
+        if (fase !== 'assinatura') await pending;
+        await sign('xdr-simulado');
+        sent();
+      });
+      if (fase === 'assinatura') mockSignTransaction.mockImplementationOnce(async () => {
+        await pending;
+        return { signedTxXdr: 'assinado' };
+      });
+      const deal = createMockDeal({ state: { Created: null } });
+      const onAction = vi.fn();
+      const { rerender, unmount } = render(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Financiar deal' }));
+      await waitFor(() => expect(fase === 'assinatura' ? mockSignTransaction : mockFundDeal).toHaveBeenCalled());
+      if (fase === 'desmontagem') {
+        unmount();
+      } else {
+        rerender(<DealCard deal={deal} address={deal.seller} isBuyer={false} isSeller onAction={onAction} />);
+        rerender(<DealCard deal={deal} address={deal.buyer} isBuyer isSeller={false} onAction={onAction} />);
+      }
+      await act(async () => resolve());
+      if (fase !== 'desmontagem') expect(screen.getByRole('alert')).toHaveTextContent('Carteira alterada ou desconectada');
+      if (fase !== 'assinatura') expect(mockSignTransaction).not.toHaveBeenCalled();
+      expect(sent).not.toHaveBeenCalled();
+      expect(onAction).toHaveBeenCalledWith('failed', deal.id);
+    },
+  );
+
+  it.each([
+    ['fund', { Created: null }, true, false, 'Financiar deal', mockFundDeal],
+    ['cancel', { Created: null }, true, false, 'Cancelar deal', mockCancelDeal],
+    ['deliver', { Funded: null }, false, true, 'Marcar como entregue', mockMarkDelivered],
+    ['release', { Delivered: null }, true, false, 'Liberar fundos', mockReleaseDeal],
+    ['dispute', { Funded: null }, true, false, 'Abrir disputa', mockDisputeDeal],
+    ['expire', { Created: null }, true, false, 'Expirar deal', mockExpireDeal],
+  ] as const)('reports failure and completes loading for %s', async (action, state, isBuyer, isSeller, label, mock) => {
+    mock.mockRejectedValueOnce('erro de carteira');
+    const deal = createMockDeal({ state, expires_at: String(Math.floor(Date.now() / 1000) - 60) });
+    const onAction = vi.fn();
+    render(<DealCard deal={deal} address={isBuyer ? deal.buyer : deal.seller} isBuyer={isBuyer} isSeller={isSeller} onAction={onAction} />);
+    await userEvent.click(screen.getByRole('button', { name: label }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('erro de carteira');
+    expect(onAction.mock.calls).toEqual([[action, deal.id], ['failed', deal.id]]);
   });
 
   it('shows mark delivered button when deal is in Funded state and user is seller', () => {
@@ -234,10 +366,7 @@ describe('DealCard', () => {
   });
 
   it('displays error message on action failure', async () => {
-    mockFundDeal.mockRejectedValue(new Error('Insufficient balance'));
-
-    // Mock window.alert
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    mockFundDeal.mockRejectedValueOnce(new Error('Insufficient balance'));
 
     const deal = createMockDeal({ state: { Created: null } });
     render(<DealCard deal={deal} address={deal.buyer} isBuyer={true} isSeller={false} onAction={mockOnAction} />);
@@ -246,10 +375,8 @@ describe('DealCard', () => {
     await userEvent.click(fundButton);
 
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('Insufficient balance'));
+      expect(screen.getByRole('alert')).toHaveTextContent(/Insufficient balance/i);
     });
-
-    alertSpy.mockRestore();
   });
 
   it('shows expanded details when clicked', async () => {

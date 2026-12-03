@@ -3,7 +3,12 @@
 > **Rede:** Futurenet (`Test SDF Future Network ; October 2022`)  
 > **RPC:** `https://rpc-futurenet.stellar.org`  
 > **Explorer:** [Stellar Expert Futurenet](https://stellar.expert/explorer/futurenet)
-> **Limite desta rodada:** não houve deploy, migração ou revalidação on-chain das mudanças locais. O contrato implantado pode divergir; os registros abaixo são históricos. CI remoto, transações com carteiras reais e auditoria externa permanecem pendentes.
+> **Deploy Futurenet 2026-12-03:** nova geração implantada com `ctg deploy --force`, ligada e validada. `ctg status` e smoke de 4 getters `version()` passaram; leituras on-chain confirmaram XLM SAC permitido, árbitro configurado e locks de wiring ativos. Os contratos antigos continuam ativos, sem migração de dados. Build local: contratos e frontend passaram; 101 testes Rust (+1 ignorado), 215 Vitest e 17 testes do indexador passaram. E2E usa mocks e não comprova fluxos com carteira real.
+> **Validação local 2026-12-02:** `ctg build` compilou os quatro contratos; nenhum deploy, fiação, consulta ou transação de rede foi executado. O código local não foi associado aos hashes implantados. Rust passou com 98 testes e 1 ignorado; a suíte inclui 160 casos de propriedades financeiras e de locks. Alterações locais continuam sem deploy.
+> **Limites:** geração nova não transfere casos nem reputação dos contratos antigos. CI remoto, validação de fluxos com carteiras reais e auditoria externa permanecem pendentes.
+> O tribunal local lê casos legados e atuais no mesmo estado, mas isso não
+> transfere dados para outro contrato nem comprova upgrade ou restauração.
+> Não presuma que um novo deploy preservará casos existentes.
 
 ---
 
@@ -45,16 +50,16 @@ stellar contract build
 sha256sum target/wasm32v1-none/release/*.wasm
 ```
 
-Os hashes abaixo são registrados para o build de **2026-12-01** da geração implantada, não uma comparação com as mudanças locais atuais.
+Os hashes abaixo correspondem à geração implantada em **2026-12-03** e foram conferidos pelo `ctg status`.
 
-**WASM Hashes (registro da geração deployada 2026-12-01):**
+**WASM Hashes (geração Futurenet 2026-12-03):**
 
 | Contrato | WASM Hash |
 |----------|-----------|
-| reputation | `bb48567813a58a2b9534593848389e4736e8a2d7715669bd7389ea99428371a3` |
-| receipt_token | `6166c2a0b4bd0efc494ca3a97f95b195f77a6ffb35fc827fcda7bbd0341d7417` |
-| arbiter_court | `ae5bda96e4e94a0a9d5a80c2ad45c2d5962ec699a4c45bd39e708948d83c6fa8` |
-| escrow_core | `40ea66876e43fc46614773d428f919f81ff3ddd449b98f53d6b9c2cf8667d990` |
+| reputation | `d626881be1e91e5aa5e102d4dc7ff23edfb905c9183f602a04cd6cfeb1f3229f` |
+| receipt_token | `6ec63d149da468b05e0d8bf40aefb2af63e993eb2b540f6a479d890a3067df1c` |
+| arbiter_court | `4b9391836685e21b8b9013eca2510e935fa5afcd752f845f69cb45b82c2b963a` |
+| escrow_core | `17280fa56cf10142ae93a5272cf1977f03bd149fb07fdcea402e7434036f648c` |
 
 ---
 
@@ -62,18 +67,21 @@ Os hashes abaixo são registrados para o build de **2026-12-01** da geração im
 
 ```bash
 # Na raiz do projeto (onde está caatinga.config.ts)
-ctg deploy --network futurenet --source futurenet-deployer
+ctg deploy --network futurenet --source futurenet-deployer --force
 ```
 
-**Saída esperada em uma nova execução sem `--force`:**
-```
-Deploy complete
-[skipped] reputation — already deployed on futurenet
-[skipped] receipt_token — already deployed on futurenet
-[skipped] arbiter_court — already deployed on futurenet
-[skipped] escrow_core — already deployed on futurenet
-Artifacts updated: caatinga.artifacts.json
-```
+`--force` criou uma geração separada; não migra nem apaga contratos ou dados anteriores. O deploy executa os hooks configurados. Se um hook falhar parcialmente, confira o estado antes de retomar: `ctg wire` reexecuta a lista inteira e não é idempotente.
+
+**IDs atuais (Futurenet, 2026-12-03; admin `GCNCDOCCVYLY23MURXOZTUBXNCEKQROQVOELJHZ4LSADXJJ6DZ3D2QR`):**
+
+| Contrato | Contract ID | WASM Hash |
+|----------|-------------|-----------|
+| reputation | `CCIQKO4FCSXA5ZKYT5ZEKTR4FH75DOCCBJKTCACNS3VDLIGVGFSBEDFZ` | `d626881be1e91e5aa5e102d4dc7ff23edfb905c9183f602a04cd6cfeb1f3229f` |
+| receipt_token | `CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE` | `6ec63d149da468b05e0d8bf40aefb2af63e993eb2b540f6a479d890a3067df1c` |
+| arbiter_court | `CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62` | `4b9391836685e21b8b9013eca2510e935fa5afcd752f845f69cb45b82c2b963a` |
+| escrow_core | `CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3` | `17280fa56cf10142ae93a5272cf1977f03bd149fb07fdcea402e7434036f648c` |
+
+O bloco seguinte registra IDs da geração anterior; eles permanecem ativos e não receberam migração de dados.
 
 **Contratos da geração atual (deployados 2026-12-01, job `emyzemtumg`):** a geração tem admin `GCNCDOCCVYLY23MURXOZTUBXNCEKQROQVOELJHZ4LSADXJJ6DZ3D2QRJ`. Os IDs anteriores (geração de 2026-11-30) ficam apenas em `history` de `caatinga.artifacts.json`.
 
@@ -92,7 +100,10 @@ Artifacts updated: caatinga.artifacts.json
 ctg wire --network futurenet --source futurenet-deployer
 ```
 
-**Passos de fiação (`postDeploy` em `caatinga.config.ts`, 9 hooks):**
+**Fiação histórica registrada (9 hooks):** a configuração local atual contém um
+passo adicional, `receipt_token.lock_minter`, inserido após `set_minter`. Esse
+lock é irreversível e sua execução não foi verificada na geração implantada.
+Os passos históricos foram:
 
 | # | Contrato | Método | Observação |
 |---|----------|--------|------------|
@@ -111,6 +122,7 @@ Os `initialize`/`__constructor` ficam em `deployArgs` (não são hooks). `reputa
 **Armadilhas conhecidas**
 
 - `ctg wire` não é idempotente: após `lock_wiring`, re-executar hooks de `bind_*` falha. Os locks não bloqueiam `add_writer` ou `add_arbiter`. Não re-rodar `ctg wire` depois da primeira fiação completa sem antes validar o estado.
+- A configuração local tem 10 hooks; `lock_minter` impede alterações posteriores do minter e exige revisão de recuperação e dos bindings antes de uma nova implantação. Sua presença na configuração não comprova execução on-chain.
 - IDs `C...` em `args` precisam do escape `\` (`"\\${contracts.escrow_core.contractId}"` ou `"\\C..."`), senão o ctg tenta resolver como alias (`CAATINGA_ADDRESS_ALIAS_UNRESOLVED`).
 - No código local `lock_wiring` trava os binds e emite `Wired` em `escrow_core` e `arbiter_court`. Em 2026-11-30, leitura on-chain registrou `wlocked = true` na geração anterior; releitura da geração atual está pendente. `UnreachableCodeReached` em simulação de bind é compatível com lock, mas não prova o estado.
 - `AdminConfig` armazena signers/threshold, mas `check_admin_auth` usa `admin.require_auth()` sem lê-los. A multisig escolhida é a nativa da conta Stellar admin, distinta e ainda não configurada nem verificada.
@@ -133,10 +145,10 @@ ctg smoke --network futurenet --source futurenet-deployer
 Project: mandacaru
 Network: futurenet
 CONTRACT         CONTRACT ID  WASM HASH  DEPLOYED  BINDINGS  DEPS
-reputation       CBHNQ…ARFM   bb485678   ✓         fresh     —
-receipt_token    CDGVM…SXTL   6166c2a0   ✓         fresh     —
-arbiter_court    CBXBP…A2SR   ae5bda96   ✓         fresh     reputation
-escrow_core      CBXJH…GFUF   40ea6687   ✓         fresh     receipt_token, reputation, arbiter_court
+reputation       CCIQK…EDFZ   d626881b   ✓         fresh     —
+receipt_token    CDQ7F…W4WE   6ec63d14   ✓         fresh     —
+arbiter_court    CC5YX…EH62   4b939183   ✓         fresh     reputation
+escrow_core      CCGOI…2UM3   17280fa5   ✓         fresh     receipt_token, reputation, arbiter_court
 ```
 
 Registro de 2026-12-01: `ctg status` informou os contratos e bindings `fresh`; os 9 hooks foram registrados no job `emyzemtumg`. Isso não substitui releitura do estado on-chain atual nem valida os fluxos reais.
@@ -189,14 +201,14 @@ VITE_RPC_URL=https://rpc-futurenet.stellar.org
 VITE_HORIZON_URL=https://horizon-futurenet.stellar.org
 VITE_NETWORK_PASSPHRASE=Test SDF Future Network ; October 2022
 
-# Contract addresses (populated after caatinga deploy — redeploy Futurenet de 2026-12-01)
-VITE_ESCROW_CORE=CBXJH4VDOMSFA4CUCWWC6CK5CKXYURQV3OVHOGI2RYSILGHUTTGNGFUF
-VITE_ARBITER_COURT=CBXBP4C5TD4KXDZLMYUR5LYLHMYPSHFWKG2CDI24HG7XUNM4ZO6GA2SR
-VITE_RECEIPT_TOKEN=CDGVMOH4UXN26AWFUPFJSBIXERMPOMZNOGKCQT4SSVR7MENAMUQUSXTL
-VITE_REPUTATION=CBHNQRSZ7QZLUCNZA5LXZOCGXVSDA7HV6HZOREYBUXFQUNBDH7A4ARFM
+# Contract addresses (Futurenet deploy 2026-12-03; previous generation remains separate)
+VITE_ESCROW_CORE=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3
+VITE_ARBITER_COURT=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62
+VITE_RECEIPT_TOKEN=CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE
+VITE_REPUTATION=CCIQKO4FCSXA5ZKYT5ZEKTR4FH75DOCCBJKTCACNS3VDLIGVGFSBEDFZ
 
 # WalletConnect Project ID (get from https://cloud.walletconnect.com)
-VITE_WALLETCONNECT_PROJECT_ID=demo-project-id
+VITE_WALLETCONNECT_PROJECT_ID=your-walletconnect-project-id
 
 # Token usado pelo formulário Novo (default: XLM nativo via SAC na Futurenet, CB64D3G7...). Deve estar permitido no escrow_core
 VITE_USDC_TOKEN=
@@ -231,10 +243,10 @@ O serviço fornece GET `/status`, `/deals?address=...` e `/cases` (filtros opcio
 
 | Contrato | Link |
 |----------|------|
-| reputation | https://stellar.expert/explorer/futurenet/contract/CBHNQRSZ7QZLUCNZA5LXZOCGXVSDA7HV6HZOREYBUXFQUNBDH7A4ARFM |
-| receipt_token | https://stellar.expert/explorer/futurenet/contract/CDGVMOH4UXN26AWFUPFJSBIXERMPOMZNOGKCQT4SSVR7MENAMUQUSXTL |
-| arbiter_court | https://stellar.expert/explorer/futurenet/contract/CBXBP4C5TD4KXDZLMYUR5LYLHMYPSHFWKG2CDI24HG7XUNM4ZO6GA2SR |
-| escrow_core | https://stellar.expert/explorer/futurenet/contract/CBXJH4VDOMSFA4CUCWWC6CK5CKXYURQV3OVHOGI2RYSILGHUTTGNGFUF |
+| reputation | https://stellar.expert/explorer/futurenet/contract/CCIQKO4FCSXA5ZKYT5ZEKTR4FH75DOCCBJKTCACNS3VDLIGVGFSBEDFZ |
+| receipt_token | https://stellar.expert/explorer/futurenet/contract/CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE |
+| arbiter_court | https://stellar.expert/explorer/futurenet/contract/CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 |
+| escrow_core | https://stellar.expert/explorer/futurenet/contract/CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3 |
 
 ---
 
@@ -266,12 +278,12 @@ Os itens marcados abaixo são registros históricos, não confirmação de deplo
 
 - [x] `ctg doctor --network futurenet --source futurenet-deployer` — Sim (2026-12-01, Node 22.23.5, status "ready"; drift de WASM em `receipt_token` e `arbiter_court` corrigido por redeploy no mesmo dia; soroban-sdk não encontrado nos `Cargo.toml` de `contracts/*/`)
 - [x] `stellar contract build` — Sim (`cargo build` direto é bloqueado pelo soroban-sdk 28)
-- [x] `ctg deploy --network futurenet --source futurenet-deployer` — Sim (geração de 2026-12-01, job `emyzemtumg`)
-- [x] `ctg wire --network futurenet --source futurenet-deployer` — Sim (9 hooks, geração atual)
-- [x] `ctg status --network futurenet` — Sim (2026-12-01)
-- [x] `ctg smoke --network futurenet --source futurenet-deployer` — Sim (só lê `version()` dos 4 contratos)
-- [x] `set_token_allowed` e `add_arbiter` — hooks 6 e 7 do `ctg wire` aplicados na geração de 2026-12-01 (job `emyzemtumg`, exit 0). Token permitido = XLM SAC `CB64D3G7…KN7OHT`; árbitro `GCMF6NK…K62Y` mantido
-- [x] `lock_wiring()` em `escrow_core` e `arbiter_court` — aplicado na geração de 2026-12-01 (job `emyzemtumg`); wiring completo com `set_minter`, `add_writer`, `bind_escrow`, `bind_court`, `set_token_allowed`, `add_arbiter`, `lock_wiring`
+- [x] `ctg deploy --network futurenet --source futurenet-deployer --force` — quatro contratos da geração de 2026-12-03 implantados.
+- [x] Wiring — 10 hooks completos; os últimos 4 foram retomados individualmente após falha de alias no token C-address.
+- [x] `ctg status --network futurenet` — quatro contratos implantados e bindings fresh (2026-12-03).
+- [x] `ctg smoke --network futurenet --source futurenet-deployer` — 4 leituras `version()` passaram (2026-12-03).
+- [x] `set_token_allowed` e `add_arbiter` — XLM SAC `CB64D3G7…KN7OHT` e árbitro `GCMF6NK…K62Y` confirmados por leitura on-chain em 2026-12-03.
+- [x] `lock_wiring()` — ativo em `escrow_core` e `arbiter_court`, confirmado por leitura on-chain em 2026-12-03.
 - [x] `cargo test -p reputation -p receipt_token -p arbiter_court -p escrow_core --target x86_64-unknown-linux-gnu` — Sim (36 unit: arbiter_court 5, escrow_core 20, receipt_token 7, reputation 4)
 - [x] `cargo test -p mandacaru-integration-tests --test integration --target x86_64-unknown-linux-gnu` — Sim (16 integration)
 - [x] `cargo test -p mandacaru-integration-tests --test property_tests --target x86_64-unknown-linux-gnu` — Sim (15 property, 3 ignorados)
@@ -284,12 +296,13 @@ Os itens marcados abaixo são registros históricos, não confirmação de deplo
 - [ ] CI GitHub executado — configuração alterada inclui testes Node do indexador, integração/property, fuzz obrigatório e ambas suites Playwright; execução pendente
 - [ ] Multisig da conta Stellar admin configurada e verificada — pendente
 - [x] localhost:5173 respondeu HTTP 200 na rodada registrada
-- [ ] Revalidar estado on-chain da geração atual e obter auditoria externa
+- [x] Revalidar estado on-chain da geração atual — status, smoke e configurações verificadas; fluxos reais pendentes.
+- [ ] Auditoria externa
 - [ ] Validar fluxos completos com carteira Futurenet e vendedor; seis rotas em 1440 e 390 px foram observadas sem overflow horizontal ou erros JavaScript
 - [x] `caatinga.artifacts.json` commitado — Sim
 - [x] `.env.local` do frontend — Configurado para Futurenet
-- [x] Este documento atualizado com Contract IDs e WASM Hashes da geração de 2026-12-01
+- [x] Este documento atualizado com Contract IDs e WASM Hashes da geração de 2026-12-03
 - [x] Data Layer: `getDealsForUser`, `getCaseIdByDealId` + cache TTL 30s — código corrigido (`get_deal` usa `expect` com TTL); leitura on-chain ainda não validada pelo frontend
 - [x] Security Review: docs/SECURITY_REVIEW.md — Sim
 
-Outro executor validou em `app`, com Node 22.23.5: `npm run test:run` 130/130, lint sem avisos, build passou com avisos de chunk >500 kB e import dinâmico ineficaz, `node --test indexer/*.test.mjs` 17/17, Playwright padrão 21/21 e isolado 7/7. SQLite é experimental. Os registros frontend no checklist são anteriores; E2E usam mocks locais e não provam transações reais. Nenhuma migração, deploy ou revalidação on-chain das mudanças locais foi realizada nesta rodada. CI remoto, auditoria externa e validação real permanecem pendentes.
+**Registro histórico 2026-12-02:** validação executada em `app`, com Node 22.23.5: `npm run test:run` 130/130, lint sem avisos, build passou com avisos de chunk >500 kB e import dinâmico ineficaz, `node --test indexer/*.test.mjs` 17/17, Playwright padrão 21/21 e isolado 7/7. SQLite é experimental. Os registros frontend no checklist são anteriores; E2E usam mocks locais e não provam transações reais. Nenhuma migração, deploy ou revalidação on-chain das mudanças locais foi realizada naquela rodada. CI remoto, auditoria externa e validação real permanecem pendentes.

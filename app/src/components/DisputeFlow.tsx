@@ -4,6 +4,7 @@ import { isContractsConfigured, submitEvidence, rule, expireDispute, getCaseIdBy
 import { useWalletContext } from '../lib/stellar';
 import { NETWORK_PASSPHRASE } from '../lib/network';
 import { coverageMessage, discoverCaseByDeal, indexerEnabled, type IndexCoverage } from '../lib/indexer';
+import { useWalletChangeGuard } from '../lib/useWalletChangeGuard';
 
 interface DisputeFlowProps {
   deal: Deal;
@@ -39,6 +40,7 @@ export function DisputeFlow({ deal, caseId: explicitId, onClose, onAction, loadi
   const actionPending = useRef(false);
   const contractsReady = isContractsConfigured();
   const isLoading = busy || loadingAction === deal.id;
+  const iniciarVerificacaoCarteira = useWalletChangeGuard(address);
 
   const readSnapshot = useCallback(async (): Promise<Snapshot> => {
     let id: number;
@@ -106,16 +108,21 @@ export function DisputeFlow({ deal, caseId: explicitId, onClose, onAction, loadi
     requestVersion.current++;
     setBusy(true);
     setError(null);
+    const verificarCarteira = iniciarVerificacaoCarteira();
     let submitted = false;
     try {
       const fresh = await readSnapshot().catch(err => {
+        verificarCarteira();
         setSnapshot(null);
         throw err;
       });
+      verificarCarteira();
       setSnapshot(fresh);
       if (!permissions(fresh, address)[action]) throw new Error('Ação indisponível para esta carteira ou neste prazo.');
       const signFn = async (xdr: string) => {
+        verificarCarteira();
         const result = await signTransaction(xdr, { networkPassphrase: NETWORK_PASSPHRASE, accountToSign: address });
+        verificarCarteira();
         return { signedTxXdr: result.signedTxXdr };
       };
       onAction(action === 'evidence' ? 'submit_evidence' : action === 'ruling' ? 'rule' : 'expire_dispute', { dealId: deal.id });

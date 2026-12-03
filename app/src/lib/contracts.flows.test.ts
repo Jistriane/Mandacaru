@@ -107,6 +107,34 @@ describe('contract flows with real SDK XDR', () => {
     await expect(getCase(1)).rejects.toThrow('Invalid case status');
   });
 
+  it('reads contract configuration without inventing values or coercing malformed XDR', async () => {
+    const { getArbiterCourtConfiguration, getEscrowConfiguration } = await import('./contracts');
+    mocks.simulate
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvU32(100)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvBool(false)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvBool(true)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvU32(1)));
+    await expect(getEscrowConfiguration()).resolves.toEqual({
+      feeBps: 100, paused: false, wiringLocked: true, allowedTokenCount: 1,
+    });
+
+    mocks.simulate
+      .mockResolvedValueOnce(ok(vec(addr(account), addr(contractId))))
+      .mockResolvedValueOnce(ok(nativeToScVal(3600n, { type: 'u64' })))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvBool(true)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvBool(true)));
+    await expect(getArbiterCourtConfiguration()).resolves.toEqual({
+      arbiters: [account, contractId], evidenceWindowSecs: 3600, wiringLocked: true, escrowBound: true,
+    });
+
+    mocks.simulate
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvU32(100)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvU32(0)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvBool(true)))
+      .mockResolvedValueOnce(ok(xdr.ScVal.scvU32(1)));
+    await expect(getEscrowConfiguration()).rejects.toThrow('Invalid paused');
+  });
+
   it('invalidates cached lists after confirmed mutations and address changes', async () => {
     const { getDealsForUser, fundDeal, cancelDeal, expireDispute, setContractAddresses } = await import('./contracts');
     mocks.getHealth.mockResolvedValue({ oldestLedger: 100 });
@@ -137,6 +165,30 @@ describe('contract flows with real SDK XDR', () => {
     await expect(getDeal(id)).rejects.toThrow('RPC failure');
     await expect(getReceiptBalance(account)).rejects.toThrow('RPC failure');
     await expect(getReputation(account)).rejects.toThrow('RPC failure');
+  });
+
+  it('consulta decimals no contrato informado e valida XDR, restauração e limites', async () => {
+    const { getTokenDecimals } = await import('./contracts');
+    for (const decimals of [0, 6, 7, 18, 255]) {
+      mocks.simulate.mockResolvedValueOnce(ok(xdr.ScVal.scvU32(decimals)));
+      expect(await getTokenDecimals(contractId)).toBe(decimals);
+    }
+    const call = mocks.simulate.mock.calls[0][0].operations[0].body().invokeHostFunctionOp().hostFunction().invokeContract();
+    expect(Address.fromScAddress(call.contractAddress()).toString()).toBe(contractId);
+    expect(String(call.functionName())).toBe('decimals');
+    expect(call.args()).toHaveLength(0);
+    mocks.simulate.mockResolvedValueOnce(ok(xdr.ScVal.scvU32(4294967295)));
+    await expect(getTokenDecimals(contractId)).rejects.toThrow('não suportados');
+    mocks.simulate.mockResolvedValueOnce(ok(xdr.ScVal.scvI32(7)));
+    await expect(getTokenDecimals(contractId)).rejects.toThrow('inválida');
+    mocks.simulate.mockResolvedValueOnce({ _parsed: true });
+    await expect(getTokenDecimals(contractId)).rejects.toThrow('no value');
+    mocks.simulate.mockResolvedValueOnce({ _parsed: true, error: 'falha RPC' });
+    await expect(getTokenDecimals(contractId)).rejects.toThrow('falha RPC');
+    mocks.simulate.mockResolvedValueOnce({ _parsed: true, transactionData: {}, restorePreamble: { transactionData: {} } });
+    await expect(getTokenDecimals(contractId)).rejects.toThrow('restoration');
+    mocks.simulate.mockRejectedValueOnce(new Error('rede indisponível'));
+    await expect(getTokenDecimals(contractId)).rejects.toThrow('rede indisponível');
   });
 
   it('paginates retained events and reads the case ID without precision loss', async () => {

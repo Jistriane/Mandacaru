@@ -6,8 +6,9 @@ set -euo pipefail
 
 echo "🚀 Setting up Mandacaru devcontainer..."
 
-# Ensure we're in the workspace
-cd /workspaces/mandacaru
+# Ensure we're in the workspace containing this script
+workspace_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$workspace_root"
 
 # Verify tool versions
 echo "📋 Verifying tool versions..."
@@ -16,65 +17,47 @@ cargo --version
 stellar --version
 node --version
 npm --version
-ctg --version 2>/dev/null || echo "ctg not installed globally (will use npx)"
 
 # Install wasm32v1-none target if not present
 echo "🎯 Ensuring wasm32v1-none target..."
-rustup target add wasm32v1-none 2>/dev/null || true
+rustup target add wasm32v1-none
+
+# Verify Rust formatting before compiling the workspace
+echo "🧹 Checking Rust formatting..."
+cargo fmt --all -- --check
+
+# Install workspace dependencies
+echo "📦 Installing workspace dependencies..."
+npm ci
 
 # Install frontend dependencies
 echo "📦 Installing frontend dependencies..."
-cd /workspaces/mandacaru/app
+cd "$workspace_root/app"
 npm ci
+npx playwright install chromium
 
 # Build contracts (native for tests)
 echo "🔨 Building contracts (native)..."
-cd /workspaces/mandacaru
-cargo build --workspace --locked 2>&1 | tail -20
+cd "$workspace_root"
+cargo build --workspace --locked
 
 # Run tests to verify setup
 echo "🧪 Running quick test verification..."
-cargo test --workspace --lib --target x86_64-unknown-linux-gnu 2>&1 | tail -10
+cargo test --workspace --lib --target x86_64-unknown-linux-gnu
 
 # Build frontend to verify
 echo "🌐 Building frontend..."
-cd /workspaces/mandacaru/app
-npm run build 2>&1 | tail -5
+cd "$workspace_root/app"
+npm run build
 
-# Setup git hooks (optional)
+# Mark this workspace safe for Git
 echo "🔧 Setting up git configuration..."
-git config --global --add safe.directory /workspaces/mandacaru 2>/dev/null || true
-
-# Create cargo config for faster builds
-mkdir -p /workspaces/mandacaru/.cargo
-cat > /workspaces/mandacaru/.cargo/config.toml << 'EOF'
-[build]
-jobs = 4
-
-[target.wasm32v1-none]
-linker = "lld"
-rustflags = [
-  "-C", "link-arg=--import-memory",
-  "-C", "link-arg=--max-memory=512",
-  "-C", "opt-level=z",
-]
-
-[profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
-
-[profile.test]
-opt-level = 2
-debug = 2
-EOF
+git config --global --add safe.directory "$workspace_root"
 
 echo "✅ Devcontainer setup complete!"
 echo ""
 echo "Available commands:"
-echo "  ctg doctor --network futurenet --source deployer"
+echo "  npm run build  # from workspace root, builds contracts via Caatinga"
 echo "  cargo test --workspace --lib --target x86_64-unknown-linux-gnu"
 echo "  cargo build --release --target wasm32v1-none"
 echo "  cd app && npm run dev"

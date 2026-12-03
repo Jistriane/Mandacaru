@@ -216,7 +216,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 10000
       },
       {
         "entry": {
@@ -284,6 +284,14 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "mlocked"
+                      },
+                      "val": {
+                        "bool": false
                       }
                     },
                     {

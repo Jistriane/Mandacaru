@@ -7,7 +7,7 @@ import {
   isContractsConfigured,
   type ReceiptMetadata,
 } from '../lib/contracts'
-import { formatAmount } from '../types/contracts'
+import { formatAmount, supportedDecimals } from '../types/contracts'
 
 const CICLO_DE_VIDA = [
   ['fund', 'cunha o valor bruto do deal para cada um: comprador e vendedor.'],
@@ -126,7 +126,8 @@ export default function Recibos() {
               : !isContractsConfigured() ? 'Saldo indisponível: contratos não configurados.'
               : consultaSaldo?.endereco !== alvo ? 'Consultando saldo...'
               : consultaSaldo.valor === null ? 'Não foi possível consultar o saldo.'
-              : dados ? `Saldo: ${formatAmount(consultaSaldo.valor, dados.metadados.decimals)} ${dados.metadados.symbol}`
+              : dados && supportedDecimals(dados.metadados.decimals) ? `Saldo: ${formatAmount(consultaSaldo.valor, dados.metadados.decimals)} ${dados.metadados.symbol}`
+              : dados ? `Saldo em unidades base: ${consultaSaldo.valor} (decimais não suportados)`
               : `Saldo em unidades base: ${consultaSaldo.valor}`}
           </p>
         </div>

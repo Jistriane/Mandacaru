@@ -4,6 +4,8 @@ import { shortAddress, formatAmount } from '../types/contracts';
 import { useWalletContext } from '../lib/stellar';
 import { fundDeal, cancelDeal, markDelivered, releaseDeal, disputeDeal, expireDeal, isContractsConfigured } from '../lib/contracts';
 import { NETWORK_PASSPHRASE } from '../lib/network';
+import { useTokenDecimals } from '../lib/useTokenDecimals';
+import { useWalletChangeGuard } from '../lib/useWalletChangeGuard';
 
 interface DealCardProps {
   deal: Deal;
@@ -58,7 +60,10 @@ const getActionButtonClass = (action: 'primary' | 'secondary' | 'warning' | 'dan
 export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAction }: DealCardProps) {
   const { signTransaction } = useWalletContext();
   const [expanded, setExpanded] = useState(false);
+  const [actionMessage, setActionMessage] = useState<{ type: 'error' | 'info'; text: string } | null>(null);
   const isLoading = loadingAction === deal.id;
+  const { metadata, retry: retryDecimals } = useTokenDecimals(deal.token);
+  const iniciarVerificacaoCarteira = useWalletChangeGuard(address);
 
   const contractsReady = isContractsConfigured();
 
@@ -92,17 +97,21 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
   , [deal.expires_at, currentTimeSec]);
 
   const handleContractAction = async (action: string) => {
+    setActionMessage(null);
     if (!contractsReady) {
-      alert('Contratos não configurados. Defina as variáveis VITE_* após o deploy.');
+      setActionMessage({ type: 'error', text: 'Contratos não configurados. Defina as variáveis VITE_* após o deploy.' });
       return;
     }
     onAction(action, deal.id);
+    const verificarCarteira = iniciarVerificacaoCarteira();
     try {
       const signFn = async (xdr: string) => {
+        verificarCarteira();
         const result = await signTransaction(xdr, {
           networkPassphrase: NETWORK_PASSPHRASE,
           accountToSign: address,
         });
+        verificarCarteira();
         return { signedTxXdr: result.signedTxXdr };
       };
 
@@ -127,11 +136,11 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
           await expireDeal(deal.id, signFn, address);
           break;
       }
+      onAction('done', deal.id);
     } catch (err) {
       console.error(`Ação ${action} falhou:`, err);
-      alert(`Falha na ação: ${(err as Error).message}`);
-    } finally {
-      onAction('done', deal.id);
+      setActionMessage({ type: 'error', text: `Falha na ação: ${err instanceof Error ? err.message : String(err)}` });
+      onAction('failed', deal.id);
     }
   };
 
@@ -183,8 +192,13 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
             </div>
             <div>
               <dt className="hint">Valor</dt>
-              <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>{formatAmount(deal.amount)} (token do deal)</dd>
-              <dd className="hint">Exibido com 7 casas decimais, sem consultar os decimais do token.</dd>
+              <dd className="font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                {metadata.status === 'ready' ? `${formatAmount(deal.amount, metadata.decimals)} (token do deal)` : `${deal.amount} unidades mínimas`}
+              </dd>
+              <dd className="hint">{metadata.status === 'ready' ? `Decimais consultados: ${metadata.decimals}.` : metadata.status === 'loading' ? 'Consultando decimais do token.' : `Decimais indisponíveis: ${metadata.error}`}</dd>
+              {metadata.status === 'error' && (
+                <dd><button type="button" className="btn btn-ghost btn-sm" onClick={retryDecimals}>Consultar decimais novamente</button></dd>
+              )}
             </div>
             <div>
               <dt className="hint">Expira em</dt>
@@ -322,6 +336,14 @@ export function DealCard({ deal, address, isBuyer, isSeller, onAction, loadingAc
             <span className="badge badge-neutral text-center py-1.5" role="status" aria-live="polite">
               Aguardando
             </span>
+          )}
+          {actionMessage && (
+            <p
+              className={`alert alert-${actionMessage.type === 'error' ? 'error' : 'info'} text-xs`}
+              role="alert"
+            >
+              {actionMessage.text}
+            </p>
           )}
         </div>
       </div>

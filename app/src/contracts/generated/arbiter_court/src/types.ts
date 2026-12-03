@@ -22,4 +22,15 @@ export interface Case {
  export type CaseStatus =
   { tag: "Open"; values: void } |
   { tag: "Ruled"; values: void };
+
+/**
+ * Error Enum: CourtError
+ */
+export const CourtError = {
+  1 : { message: "CaseNotFound" }
+}
+
+export interface CourtError {
+  message: string;
+}
     

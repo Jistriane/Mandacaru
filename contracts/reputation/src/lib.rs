@@ -52,6 +52,7 @@ impl ReputationContract {
         env.storage()
             .instance()
             .set(&symbol_short!("writers"), &Vec::<Address>::new(&env));
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     // Kept for backward compatibility but does nothing
@@ -67,6 +68,7 @@ impl ReputationContract {
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     pub fn add_writer(env: Env, writer: Address) {
@@ -217,6 +219,21 @@ mod test {
         assert_eq!(disputed, 0);
         assert_eq!(won, 0);
         assert_eq!(lost, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Caller not authorized writer")]
+    fn test_remove_writer_revokes_record_access() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let writer = Address::generate(&env);
+        let subject = Address::generate(&env);
+        let reputation_id = env.register(ReputationContract, (&admin,));
+        let client = ReputationClient::new(&env, &reputation_id);
+        client.add_writer(&writer);
+        client.remove_writer(&writer);
+        client.record(&writer, &subject, &0);
     }
 
     #[test]

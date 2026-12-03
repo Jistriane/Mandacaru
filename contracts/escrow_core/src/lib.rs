@@ -15,10 +15,29 @@ pub enum EscrowError {
 }
 
 fn instance_config<T: TryFromVal<Env, Val>>(env: &Env, key: &Symbol) -> T {
+    env.storage().instance().extend_ttl(1000, 2000);
     env.storage()
         .instance()
         .get(key)
         .unwrap_or_else(|| panic_with_error!(env, EscrowError::MissingConfig))
+}
+
+fn ledger_seconds_to_ledgers(seconds: u64) -> u32 {
+    // Futurenet/Testnet close ledgers at roughly 5-second intervals.
+    // This estimate does not guarantee a duration in seconds.
+    let ledgers = seconds.div_ceil(5);
+    ledgers.min(4_000_000) as u32
+}
+
+// Five seconds per ledger is an estimate, not a time guarantee.
+fn dispute_ttl(env: &Env, deadline: u64) -> u32 {
+    let remaining = deadline.saturating_sub(env.ledger().timestamp());
+    let estimate = remaining
+        .div_ceil(5)
+        .saturating_mul(2)
+        .saturating_add(5000)
+        .max(5000);
+    estimate.min(u64::from(env.storage().max_ttl())) as u32
 }
 
 // Amounts are nonnegative and bps is at most 10_000. Both terms and their
@@ -118,6 +137,7 @@ impl EscrowCoreContract {
         env.storage()
             .instance()
             .set(&symbol_short!("version"), &1_u32);
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     // Kept for backward compatibility but does nothing
@@ -144,6 +164,7 @@ impl EscrowCoreContract {
         assert!(!paused, "Contract paused");
         assert!(amount > 0, "Amount must be positive");
         assert!(expires_at > env.ledger().timestamp(), "Expiration in past");
+        assert!(buyer != seller, "Buyer and seller must be different");
 
         // Buyer must authorize deal creation
         buyer.require_auth();
@@ -182,9 +203,11 @@ impl EscrowCoreContract {
         let deal_key = (symbol_short!("deal"), deal_id.clone());
         env.storage().persistent().set(&deal_key, &deal);
         // Extend TTL to cover deal expiration + buffer (max 2^31-1 ledger entries ~ years)
-        let ttl_ledgers = (expires_at.saturating_sub(env.ledger().timestamp()) / 10).max(5000);
-        let ttl_threshold = ttl_ledgers.min(2_000_000) as u32;
-        let ttl_extend_to = ttl_ledgers.min(4_000_000) as u32;
+        let ttl_ledgers =
+            ledger_seconds_to_ledgers(expires_at.saturating_sub(env.ledger().timestamp()))
+                .max(5000);
+        let ttl_extend_to = ttl_ledgers.min(4_000_000).min(env.storage().max_ttl());
+        let ttl_threshold = ttl_ledgers.min(2_000_000).min(ttl_extend_to);
         env.storage()
             .persistent()
             .extend_ttl(&deal_key, ttl_threshold, ttl_extend_to);
@@ -198,9 +221,11 @@ impl EscrowCoreContract {
     }
 
     fn extend_deal_ttl(env: &Env, deal_key: &(soroban_sdk::Symbol, BytesN<32>), expires_at: u64) {
-        let ttl_ledgers = (expires_at.saturating_sub(env.ledger().timestamp()) / 10).max(5000);
-        let ttl_threshold = ttl_ledgers.min(2_000_000) as u32;
-        let ttl_extend_to = ttl_ledgers.min(4_000_000) as u32;
+        let ttl_ledgers =
+            ledger_seconds_to_ledgers(expires_at.saturating_sub(env.ledger().timestamp()))
+                .max(5000);
+        let ttl_extend_to = ttl_ledgers.min(4_000_000).min(env.storage().max_ttl());
+        let ttl_threshold = ttl_ledgers.min(2_000_000).min(ttl_extend_to);
         env.storage()
             .persistent()
             .extend_ttl(deal_key, ttl_threshold, ttl_extend_to);
@@ -315,16 +340,17 @@ impl EscrowCoreContract {
             .instance()
             .get(&symbol_short!("court"))
             .unwrap_or_else(|| panic_with_error!(&env, EscrowError::CourtNotBound));
-        let _case_id: u64 = court_client::CourtClient::new(&env, &court).open_case(
-            &deal.id,
-            &deal.buyer,
-            &deal.seller,
-            &deal.amount,
-        );
+        let court_client = court_client::CourtClient::new(&env, &court);
+        let case_id = court_client.open_case(&deal.id, &deal.buyer, &deal.seller, &deal.amount);
+        let case = court_client.get_case(&case_id);
 
         deal.state = DealState::Disputed;
         env.storage().persistent().set(&deal_key, &deal);
         Self::extend_deal_ttl(&env, &deal_key, deal.expires_at);
+        let target = dispute_ttl(&env, case.dispute_deadline);
+        env.storage()
+            .persistent()
+            .extend_ttl(&deal_key, target, target);
     }
 
     pub fn resolve(env: Env, deal_id: BytesN<32>, split_bps: u32) {
@@ -439,6 +465,7 @@ impl EscrowCoreContract {
     #[allow(deprecated)]
     pub fn lock_wiring(env: Env) {
         Self::check_admin_auth(&env);
+        let _court: Address = instance_config(&env, &symbol_short!("court"));
         env.storage()
             .instance()
             .set(&symbol_short!("wlocked"), &true);
@@ -483,6 +510,23 @@ impl EscrowCoreContract {
     pub fn is_token_allowed(env: Env, token: Address) -> bool {
         let tokens: Vec<Address> = instance_config(&env, &symbol_short!("atokens"));
         tokens.contains(&token)
+    }
+
+    pub fn get_fee_bps(env: Env) -> u32 {
+        instance_config(&env, &symbol_short!("feebps"))
+    }
+
+    pub fn is_paused(env: Env) -> bool {
+        instance_config(&env, &symbol_short!("paused"))
+    }
+
+    pub fn is_wiring_locked(env: Env) -> bool {
+        instance_config(&env, &symbol_short!("wlocked"))
+    }
+
+    pub fn get_allowed_token_count(env: Env) -> u32 {
+        let tokens: Vec<Address> = instance_config(&env, &symbol_short!("atokens"));
+        tokens.len()
     }
 
     #[allow(deprecated)]
@@ -669,7 +713,28 @@ mod receipt_client {
 }
 
 mod court_client {
-    use soroban_sdk::{contractclient, Address, BytesN, Env};
+    use soroban_sdk::{contractclient, contracttype, Address, BytesN, Env};
+
+    #[contracttype]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub enum CaseStatus {
+        Open,
+        Ruled,
+    }
+
+    #[contracttype]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct Case {
+        pub deal_id: BytesN<32>,
+        pub buyer: Address,
+        pub seller: Address,
+        pub amount: i128,
+        pub arbiter: Address,
+        pub evidence_window_end: u64,
+        pub dispute_deadline: u64,
+        pub status: CaseStatus,
+        pub split_bps: Option<u32>,
+    }
 
     #[allow(dead_code)]
     #[contractclient(name = "CourtClient")]
@@ -681,6 +746,7 @@ mod court_client {
             seller: Address,
             amount: i128,
         ) -> u64;
+        fn get_case(env: Env, case_id: u64) -> Case;
         fn bind_escrow(env: Env, escrow: Address);
     }
 }
@@ -729,6 +795,10 @@ pub trait EscrowCoreClientTrait {
     fn unpause(env: Env);
     fn set_token_allowed(env: Env, token: &Address, allowed: &bool);
     fn is_token_allowed(env: Env, token: &Address) -> bool;
+    fn get_fee_bps(env: Env) -> u32;
+    fn is_paused(env: Env) -> bool;
+    fn is_wiring_locked(env: Env) -> bool;
+    fn get_allowed_token_count(env: Env) -> u32;
 }
 
 #[cfg(test)]
@@ -868,6 +938,7 @@ mod test {
     }
 
     mod mock_court {
+        use super::court_client::{Case, CaseStatus};
         use soroban_sdk::{contract, contractclient, contractimpl, Address, BytesN, Env};
 
         #[contract]
@@ -885,8 +956,29 @@ mod test {
                 seller: Address,
                 amount: i128,
             ) -> u64 {
-                // Return a dummy case ID
+                let case = Case {
+                    deal_id,
+                    buyer: buyer.clone(),
+                    seller,
+                    amount,
+                    arbiter: buyer,
+                    evidence_window_end: env.ledger().timestamp(),
+                    dispute_deadline: env.ledger().timestamp().saturating_add(86400),
+                    status: CaseStatus::Open,
+                    split_bps: None,
+                };
+                env.storage().instance().set(&1_u64, &case);
                 1
+            }
+            pub fn get_case(env: Env, case_id: u64) -> Case {
+                assert!(
+                    !env.storage()
+                        .instance()
+                        .get::<_, bool>(&soroban_sdk::symbol_short!("failget"))
+                        .unwrap_or(false),
+                    "get_case failed"
+                );
+                env.storage().instance().get(&case_id).unwrap()
             }
             pub fn bind_escrow(env: Env, escrow: Address) {
                 // No-op for testing
@@ -1027,6 +1119,111 @@ mod test {
     }
 
     #[test]
+    fn test_dispute_ttl_estimate_and_saturation() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, _, _, _, _, _, _, _, escrow) = setup(&env);
+        env.ledger().set_timestamp(1000);
+        env.as_contract(&escrow, || {
+            let max = env.storage().max_ttl();
+            assert_eq!(dispute_ttl(&env, 87400), 39_560.min(max));
+            assert_eq!(dispute_ttl(&env, 87401), 39_562.min(max));
+            assert_eq!(dispute_ttl(&env, 0), 5_000.min(max));
+            assert_eq!(dispute_ttl(&env, 1000), 5_000.min(max));
+            assert_eq!(dispute_ttl(&env, u64::MAX), max);
+        });
+    }
+
+    #[test]
+    fn test_dispute_ttl_limit_and_existing_ttl() {
+        use soroban_sdk::testutils::storage::Persistent as _;
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, _, _, _, _, token, buyer, seller, escrow) = setup(&env);
+        let client = EscrowCoreClient::new(&env, &escrow);
+        let now = env.ledger().timestamp();
+        let long = client.create_deal(&buyer, &seller, &token, &1000, &(now + 300_000));
+        client.fund(&long);
+        let long_key = (symbol_short!("deal"), long.clone());
+        let ttl = || env.as_contract(&escrow, || env.storage().persistent().get_ttl(&long_key));
+        assert_eq!(ttl(), 60_000);
+        client.dispute(&long);
+        assert_eq!(ttl(), 60_000);
+        client.get_deal(&long);
+        assert_eq!(ttl(), 60_000);
+
+        env.ledger().set_max_entry_ttl(20_001);
+        let short = client.create_deal(&buyer, &seller, &token, &1000, &(now + 10));
+        client.fund(&short);
+        client.dispute(&short);
+        let short_key = (symbol_short!("deal"), short);
+        assert_eq!(
+            env.as_contract(&escrow, || env.storage().persistent().get_ttl(&short_key)),
+            20_001
+        );
+        assert_eq!(ttl(), 60_000);
+        env.ledger().set_min_persistent_entry_ttl(500);
+        env.ledger().set_max_entry_ttl(3_000);
+        let capped = client.create_deal(&buyer, &seller, &token, &1000, &(now + 10));
+        client.fund(&capped);
+        client.dispute(&capped);
+        let capped_key = (symbol_short!("deal"), capped);
+        assert_eq!(
+            env.as_contract(&escrow, || env.storage().persistent().get_ttl(&capped_key)),
+            3_000
+        );
+        assert_eq!(ttl(), 60_000);
+    }
+
+    #[test]
+    fn test_failed_get_case_rolls_back_mock_and_deal() {
+        use soroban_sdk::testutils::storage::Persistent as _;
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, _, _, _, court, token, buyer, seller, escrow) = setup(&env);
+        let client = EscrowCoreClient::new(&env, &escrow);
+        let deal = client.create_deal(
+            &buyer,
+            &seller,
+            &token,
+            &1000,
+            &(env.ledger().timestamp() + 10),
+        );
+        client.fund(&deal);
+        let key = (symbol_short!("deal"), deal.clone());
+        let before = env.as_contract(&escrow, || env.storage().persistent().get_ttl(&key));
+        env.as_contract(&court, || {
+            env.storage()
+                .instance()
+                .set(&symbol_short!("failget"), &true)
+        });
+        assert!(client.try_dispute(&deal).is_err());
+        env.as_contract(&court, || assert!(!env.storage().instance().has(&1_u64)));
+        env.as_contract(&escrow, || {
+            assert_eq!(env.storage().persistent().get_ttl(&key), before);
+            assert_eq!(
+                env.storage()
+                    .persistent()
+                    .get::<_, Deal>(&key)
+                    .unwrap()
+                    .state,
+                DealState::Funded
+            );
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "Buyer and seller must be different")]
+    fn test_create_deal_rejects_same_party() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, _, _, _, _, token, buyer, _, escrow_id) = setup(&env);
+        let escrow_client = EscrowCoreClient::new(&env, &escrow_id);
+        let expires_at = env.ledger().timestamp() + 86400;
+        escrow_client.create_deal(&buyer, &buyer, &token, &1000, &expires_at);
+    }
+
+    #[test]
     fn test_create_deal() {
         let env = Env::default();
         env.mock_all_auths();
@@ -1043,6 +1240,22 @@ mod test {
     fn test_version() {
         let env = Env::default();
         assert_eq!(EscrowCoreContract::version(), 1);
+    }
+
+    #[test]
+    fn test_public_configuration_getters() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, _, _, _, _, _, _, _, escrow_id) = setup(&env);
+        let client = EscrowCoreClient::new(&env, &escrow_id);
+
+        assert_eq!(client.get_fee_bps(), 100);
+        assert!(!client.is_paused());
+        assert!(client.is_wiring_locked());
+        assert_eq!(client.get_allowed_token_count(), 1);
+
+        client.pause();
+        assert!(client.is_paused());
     }
 
     // ===== INTEGRATION TESTS =====

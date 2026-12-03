@@ -18,7 +18,7 @@ const struct = (fields: Record<string, xdr.ScVal>) => xdr.ScVal.scvMap(
 type State = 'Created' | 'Funded' | 'Delivered';
 type Call = { method: string; args: unknown[]; contract: string };
 
-async function setup(page: Page, state: State, expiresAt: number) {
+async function setup(page: Page, state: State, expiresAt: number, failDecimals = false) {
   const calls: Call[] = [];
   const sends: Call[] = [];
   const unexpected: string[] = [];
@@ -81,11 +81,33 @@ async function setup(page: Page, state: State, expiresAt: number) {
         } else if (body.method === 'simulateTransaction') {
           const call = decode(body.params.transaction);
           calls.push(call);
-          if (!['get_deal', 'expire'].includes(call.method)) throw new Error(`unexpected contract method ${call.method}`);
+          const configurationGetters = ['get_fee_bps', 'is_paused', 'is_wiring_locked', 'get_allowed_token_count'];
+          if (!['get_deal', 'expire', 'decimals', ...configurationGetters].includes(call.method)) {
+            throw new Error(`unexpected contract method ${call.method}`);
+          }
+          if (configurationGetters.includes(call.method) && (call.contract !== contract(1) || call.args.length !== 0)) {
+            throw new Error(`invalid ${call.method} call`);
+          }
+          if (call.method === 'decimals' && (call.contract !== contract(3) || call.args.length !== 0)) throw new Error('invalid decimals call');
+          if (call.method === 'decimals' && failDecimals) {
+            await route.fulfill({ json: { jsonrpc: '2.0', id: body.id, error: { code: -32000, message: 'RPC indisponível' } } });
+            return;
+          }
+          const configurationValues: Record<string, xdr.ScVal> = {
+            get_fee_bps: xdr.ScVal.scvU32(100),
+            is_paused: xdr.ScVal.scvBool(false),
+            is_wiring_locked: xdr.ScVal.scvBool(true),
+            get_allowed_token_count: xdr.ScVal.scvU32(1),
+          };
+          const value = call.method === 'get_deal'
+            ? deal
+            : call.method === 'decimals'
+              ? xdr.ScVal.scvU32(7)
+              : configurationValues[call.method] ?? xdr.ScVal.scvVoid();
           result = {
             latestLedger: 100, minResourceFee: '100', cost: { cpuInsns: '0', memBytes: '0' },
             transactionData: new SorobanDataBuilder().build().toXDR('base64'),
-            results: [{ auth: [], xdr: (call.method === 'get_deal' ? deal : xdr.ScVal.scvVoid()).toXDR('base64') }],
+            results: [{ auth: [], xdr: value.toXDR('base64') }],
           };
         } else if (body.method === 'sendTransaction') {
           sends.push(decode(body.params.transaction));
@@ -104,8 +126,24 @@ async function setup(page: Page, state: State, expiresAt: number) {
     unexpected.push(`${req.method()} ${url.origin}${url.pathname}`);
     await route.abort();
   });
-  return { calls, sends, unexpected };
+  return { calls, sends, unexpected, allowDecimals: () => { failDecimals = false; } };
 }
+
+test('recupera decimais do card após falha do RPC sem enviar transação', async ({ page }) => {
+  const mock = await setup(page, 'Created', now + 1, true);
+  await page.goto('/');
+  const card = page.getByTestId('deal-card');
+  await expect(card.getByText('10000000 unidades mínimas')).toBeVisible();
+  await expect(card.getByText(/Decimais indisponíveis:/)).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Financiar deal' })).toBeEnabled();
+  const previousCalls = mock.calls.filter(call => call.method === 'decimals').length;
+  mock.allowDecimals();
+  await card.getByRole('button', { name: 'Consultar decimais novamente' }).click();
+  await expect(card.getByText('1.0000000 (token do deal)')).toBeVisible();
+  expect(mock.calls.filter(call => call.method === 'decimals')).toHaveLength(previousCalls + 1);
+  expect(mock.sends).toEqual([]);
+  expect(mock.unexpected).toEqual([]);
+});
 
 for (const [state, label] of [
   ['Created', 'Criado'],
@@ -114,14 +152,13 @@ for (const [state, label] of [
 ] as const) {
   test(`${state}: tenta expirar após o prazo e mostra a rejeição do RPC`, async ({ page }) => {
     const mock = await setup(page, state, now - 1);
-    page.on('dialog', dialog => dialog.accept());
-    const error = page.waitForEvent('dialog');
     await page.goto('/');
     const card = page.getByTestId('deal-card');
     await expect(card.getByText(label, { exact: true })).toBeVisible();
+    await expect(card.getByText('1.0000000 (token do deal)')).toBeVisible();
     await expect(card.getByText('Expirado', { exact: true })).toBeVisible();
     await card.getByRole('button', { name: 'Expirar deal' }).click();
-    expect((await error).message()).toContain('Transaction submission ERROR');
+    await expect(card.getByRole('alert')).toContainText('Transaction submission ERROR');
     await expect.poll(() => mock.sends.length).toBe(1);
     expect(mock.sends).toEqual([{ method: 'expire', args: [dealId], contract: contract(1) }]);
     expect(mock.calls.filter(call => call.method === 'expire')).toEqual(mock.sends);

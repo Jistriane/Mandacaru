@@ -1,5 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom';
+import { useState } from 'react';
 import { WalletConnect } from './WalletConnect';
+import { NETWORK } from '../lib/network';
 import { CONTRACTS, shortAddress } from '../types/contracts';
 
 const NAV_ITEMS = [
@@ -18,6 +20,8 @@ const CONTRACT_ROWS: Array<{ label: string; id: string }> = [
 ];
 
 export function Layout() {
+  const [menuOpen, setMenuOpen] = useState(false);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0b0f0d] text-[#e5e7eb]">
       <a href="#main-content" className="skip-link">
@@ -53,13 +57,37 @@ export function Layout() {
           </nav>
 
           <div className="site-header-actions">
-            <span className="hidden sm:inline-flex items-center gap-2 rounded-full border border-[#e5a00d] px-3 py-1 text-xs text-[#e5a00d]">
+            <span className="desktop-network items-center gap-2 rounded-full border border-[#e5a00d] px-3 py-1 text-xs text-[#e5a00d]">
               <span className="h-2 w-2 rounded-full bg-[#e5a00d]" aria-hidden="true" />
-              Futurenet — sem auditoria
+              Rede configurada: {NETWORK} — sem auditoria
             </span>
             <WalletConnect />
+            <button
+              type="button"
+              className="mobile-menu-button"
+              aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <span aria-hidden="true">{menuOpen ? '×' : '☰'}</span>
+            </button>
           </div>
         </div>
+        <div className="mobile-network">Rede configurada: {NETWORK} — sem auditoria</div>
+        {menuOpen && (
+          <nav className="mobile-nav" aria-label="Menu mobile">
+            {NAV_ITEMS.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setMenuOpen(false)}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
       </header>
 
       <main id="main-content" className="flex-1 w-full max-w-6xl mx-auto px-4 py-8">
@@ -69,8 +97,8 @@ export function Layout() {
       <footer className="border-t border-[#1f2a25] mt-12">
         <div className="max-w-6xl mx-auto px-4 py-6 grid gap-4 text-sm text-[#9ca3af]">
           <div>
-            <p className="font-semibold text-[#e5e7eb] mb-2">Contratos (Futurenet)</p>
-            <ul className="grid gap-1 font-mono text-xs">
+            <p className="font-semibold text-[#e5e7eb] mb-2">Contratos (rede configurada: {NETWORK})</p>
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-xs sm:grid-cols-4">
               {CONTRACT_ROWS.map((row) => (
                 <li key={row.label} className="flex flex-wrap gap-2">
                   <span className="text-[#6b7280]">{row.label}:</span>
@@ -81,6 +109,7 @@ export function Layout() {
               ))}
             </ul>
           </div>
+          <p>Rede configurada não verifica a rede da carteira nem do RPC.</p>
           <p>
             Contratos sem auditoria. Não use com fundos reais. Código:{' '}
             <a

@@ -40,6 +40,10 @@ impl ReceiptTokenContract {
         env.storage()
             .instance()
             .set(&symbol_short!("tsupply"), &0_i128);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("mlocked"), &false);
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     // Kept for backward compatibility but does nothing
@@ -55,13 +59,27 @@ impl ReceiptTokenContract {
             .get(&symbol_short!("admin"))
             .unwrap();
         admin.require_auth();
+        env.storage().instance().extend_ttl(1000, 2_000_000);
     }
 
     pub fn set_minter(env: Env, minter: Address) {
         Self::check_admin_auth(&env);
+        let locked: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("mlocked"))
+            .unwrap_or(false);
+        assert!(!locked, "Minter locked");
         env.storage()
             .instance()
             .set(&symbol_short!("minter"), &minter);
+    }
+
+    pub fn lock_minter(env: Env) {
+        Self::check_admin_auth(&env);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("mlocked"), &true);
     }
 
     #[allow(deprecated)]
@@ -106,7 +124,7 @@ impl ReceiptTokenContract {
         let mut balance: i128 = env.storage().persistent().get(&bkey).unwrap_or(0);
         balance += amount;
         env.storage().persistent().set(&bkey, &balance);
-        env.storage().persistent().extend_ttl(&bkey, 100, 200);
+        env.storage().persistent().extend_ttl(&bkey, 5000, 10000);
 
         let mut total: i128 = env
             .storage()
@@ -133,7 +151,7 @@ impl ReceiptTokenContract {
         assert!(balance >= amount, "Insufficient balance");
         balance -= amount;
         env.storage().persistent().set(&bkey, &balance);
-        env.storage().persistent().extend_ttl(&bkey, 100, 200);
+        env.storage().persistent().extend_ttl(&bkey, 5000, 10000);
 
         let mut total: i128 = env
             .storage()
@@ -166,7 +184,7 @@ impl ReceiptTokenContract {
         assert!(amount >= 0, "Amount must be non-negative");
         let akey = Self::allowance_key(&from, &spender);
         env.storage().persistent().set(&akey, &amount);
-        env.storage().persistent().extend_ttl(&akey, 100, 200);
+        env.storage().persistent().extend_ttl(&akey, 5000, 10000);
     }
 
     /// Transfer tokens from one account to another using allowance (SEP-41)
@@ -192,14 +210,14 @@ impl ReceiptTokenContract {
         assert!(allowance >= amount, "Insufficient allowance");
         allowance -= amount;
         env.storage().persistent().set(&akey, &allowance);
-        env.storage().persistent().extend_ttl(&akey, 100, 200);
+        env.storage().persistent().extend_ttl(&akey, 5000, 10000);
 
         let bkey = Self::balance_key(&from);
         let mut balance: i128 = env.storage().persistent().get(&bkey).unwrap_or(0);
         assert!(balance >= amount, "Insufficient balance");
         balance -= amount;
         env.storage().persistent().set(&bkey, &balance);
-        env.storage().persistent().extend_ttl(&bkey, 100, 200);
+        env.storage().persistent().extend_ttl(&bkey, 5000, 10000);
 
         let mut total: i128 = env
             .storage()
@@ -251,6 +269,7 @@ pub trait ReceiptTokenClientTrait {
     fn __constructor(env: Env, admin: &Address, name: &String, symbol: &String, decimals: &u32);
     fn initialize(env: Env, admin: &Address, name: &String, symbol: &String, decimals: &u32);
     fn set_minter(env: Env, minter: &Address);
+    fn lock_minter(env: Env);
     fn set_admin_config(env: Env, signers: &Vec<Address>, threshold: &u32);
     fn mint(env: Env, to: &Address, amount: &i128);
     fn burn(env: Env, from: &Address, amount: &i128);
@@ -271,6 +290,23 @@ pub trait ReceiptTokenClientTrait {
 mod test {
     use super::*;
     use soroban_sdk::{testutils::Address as _, testutils::Register as _, Address, Env, String};
+
+    #[test]
+    #[should_panic(expected = "Minter locked")]
+    fn test_minter_lock_prevents_change() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let old_minter = Address::generate(&env);
+        let new_minter = Address::generate(&env);
+        let name = String::from_str(&env, "Receipt");
+        let symbol = String::from_str(&env, "RCT");
+        let token_id = ReceiptTokenContract.register(&env, None, (&admin, &name, &symbol, &18_u32));
+        let client = ReceiptTokenClient::new(&env, &token_id);
+        client.set_minter(&old_minter);
+        client.lock_minter();
+        client.set_minter(&new_minter);
+    }
 
     #[test]
     fn test_mint_burn_balance() {

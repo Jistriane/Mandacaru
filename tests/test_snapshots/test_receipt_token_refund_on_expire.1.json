@@ -422,6 +422,7 @@
     ],
     [],
     [],
+    [],
     []
   ],
   "ledger": {
@@ -855,7 +856,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 10000
       },
       {
         "entry": {
@@ -876,13 +877,13 @@
               },
               "durability": "persistent",
               "val": {
-                "i128": "0"
+                "i128": "2000"
               }
             }
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 10000
       },
       {
         "entry": {
@@ -954,6 +955,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "mlocked"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "name"
                       },
                       "val": {
@@ -973,7 +982,7 @@
                         "symbol": "tsupply"
                       },
                       "val": {
-                        "i128": "2000"
+                        "i128": "4000"
                       }
                     }
                   ]

@@ -92,8 +92,38 @@ async function setup(page: Page, scenario: Scenario) {
         } else if (body.method === 'simulateTransaction') {
           const call = decode(body.params.transaction);
           calls.push(call);
-          const value = call.method === 'get_deal' ? deal() : call.method === 'get_case' ? caso() : xdr.ScVal.scvVoid();
-          if (!['get_deal', 'get_case', 'cancel', 'expire_dispute', 'submit_evidence', 'rule', 'dispute'].includes(call.method)) throw new Error(`unexpected contract method ${call.method}`);
+          const configurationGetters = [
+            'get_fee_bps', 'is_paused', 'is_wiring_locked', 'get_allowed_token_count',
+            'get_arbiters', 'get_evidence_window_secs', 'is_escrow_bound',
+          ];
+          if (configurationGetters.includes(call.method)) {
+            const courtGetter = ['get_arbiters', 'get_evidence_window_secs', 'is_escrow_bound'].includes(call.method);
+            if (call.contract !== contract(courtGetter ? 2 : 1) || call.args.length !== 0) {
+              throw new Error(`invalid ${call.method} call`);
+            }
+          }
+          if (!['get_deal', 'get_case', 'cancel', 'expire_dispute', 'submit_evidence', 'rule', 'dispute', 'decimals', ...configurationGetters].includes(call.method)) {
+            throw new Error(`unexpected contract method ${call.method}`);
+          }
+          if (call.method === 'decimals' && (call.contract !== contract(3) || call.args.length !== 0)) throw new Error('invalid decimals call');
+          const configurationValues: Record<string, xdr.ScVal> = {
+            get_fee_bps: xdr.ScVal.scvU32(100),
+            is_paused: xdr.ScVal.scvBool(false),
+            is_wiring_locked: xdr.ScVal.scvBool(true),
+            get_allowed_token_count: xdr.ScVal.scvU32(1),
+            get_arbiters: vec(addr(buyer)),
+            get_evidence_window_secs: u64(3600),
+            is_escrow_bound: xdr.ScVal.scvBool(true),
+          };
+          const value = configurationGetters.includes(call.method)
+            ? configurationValues[call.method]
+            : call.method === 'get_deal'
+              ? deal()
+              : call.method === 'get_case'
+                ? caso()
+                : call.method === 'decimals'
+                  ? xdr.ScVal.scvU32(7)
+                  : xdr.ScVal.scvVoid();
           result = {
             latestLedger: 100, minResourceFee: '100', cost: { cpuInsns: '0', memBytes: '0' },
             transactionData: new SorobanDataBuilder().build().toXDR('base64'),
@@ -125,13 +155,11 @@ const initial = (state: Scenario['state']): Scenario => ({
 
 test('comprador tenta cancelar deal criado e vê a rejeição do RPC', async ({ page }) => {
   const mock = await setup(page, initial('Created'));
-  page.on('dialog', dialog => dialog.accept());
-  const error = page.waitForEvent('dialog');
   await page.goto('http://127.0.0.1:5197/?e2e=true');
   const card = page.getByTestId('deal-card');
   await expect(card.getByText('Criado', { exact: true })).toBeVisible();
   await card.getByRole('button', { name: 'Cancelar deal' }).click();
-  expect((await error).message()).toContain('Transaction submission ERROR');
+  await expect(card.getByRole('alert')).toContainText('Transaction submission ERROR');
   await expect.poll(() => mock.sends.length).toBe(1);
   expect(mock.sends[0]).toEqual({ method: 'cancel', args: [dealId], contract: contract(1) });
   expect(mock.calls.filter(c => c.method === 'cancel')).toHaveLength(1);
@@ -212,11 +240,10 @@ test('árbitro tenta decidir no prazo com divisão escolhida e vê a rejeição'
 
 test('comprador tenta abrir disputa de deal financiado', async ({ page }) => {
   const mock = await setup(page, initial('Funded'));
-  page.on('dialog', dialog => dialog.accept());
-  const error = page.waitForEvent('dialog');
   await page.goto('http://127.0.0.1:5197/?e2e=true');
-  await page.getByRole('button', { name: 'Abrir disputa' }).click();
-  expect((await error).message()).toContain('Transaction submission ERROR');
+  const card = page.getByTestId('deal-card');
+  await card.getByRole('button', { name: 'Abrir disputa' }).click();
+  await expect(card.getByRole('alert')).toContainText('Transaction submission ERROR');
   expect(mock.sends).toEqual([{ method: 'dispute', args: [dealId], contract: contract(1) }]);
   expect(mock.unexpected).toEqual([]);
 });

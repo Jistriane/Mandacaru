@@ -4,6 +4,8 @@
 //! Using contract types directly with env.register() for testing.
 
 #![no_std]
+use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
 use soroban_sdk::{
     contractclient,
     testutils::{Address as _, Ledger, Register as _},
@@ -291,6 +293,54 @@ fn fund_deal(escrow: &EscrowCoreClient<'static>, deal_id: &BytesN<32>) {
 fn advance_time(env: &Env, seconds: u64) {
     let current = env.ledger().timestamp();
     env.ledger().set_timestamp(current + seconds);
+}
+
+#[test]
+fn test_dispute_ttl_uses_real_court_deadline_after_deal_expiry() {
+    use soroban_sdk::{symbol_short, testutils::storage::Persistent as _};
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(1000);
+    let contracts = setup_all_contracts(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
+    contracts.test_token.mint(&buyer, &1000);
+    let deal = create_deal(
+        &contracts.escrow_core,
+        &buyer,
+        &seller,
+        &contracts.test_token_id,
+        1000,
+        1010,
+    );
+    fund_deal(&contracts.escrow_core, &deal);
+    let key = (symbol_short!("deal"), deal.clone());
+    let deal_ttl = || {
+        env.as_contract(&contracts.escrow_core_id, || {
+            env.storage().persistent().get_ttl(&key)
+        })
+    };
+    let case_ttl = || {
+        env.as_contract(&contracts.arbiter_court_id, || {
+            env.storage().persistent().get_ttl(&0_u64)
+        })
+    };
+    assert_eq!(deal_ttl(), 5000);
+    contracts.escrow_core.dispute(&deal);
+    assert_eq!(contracts.arbiter_court.get_case(&0).dispute_deadline, 87400);
+    assert_eq!(deal_ttl(), 39_560);
+    assert_eq!(case_ttl(), 39_560);
+
+    // Both TTLs are checked directly before any read that could restore an entry.
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + 17_278);
+    env.ledger().set_timestamp(87390);
+    assert_eq!(deal_ttl(), 22_282);
+    assert_eq!(case_ttl(), 22_282);
+    assert_eq!(
+        contracts.escrow_core.get_deal(&deal).state,
+        DealState::Disputed
+    );
 }
 
 // ============================================================================
@@ -1016,25 +1066,26 @@ fn test_fund_at_supply_limit_then_overflow_preserves_prior_receipts() {
     let env = Env::default();
     env.mock_all_auths();
     let contracts = setup_all_contracts(&env);
-    // A single address can occupy both roles, so both mints affect its balance.
-    let party = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let seller = Address::generate(&env);
     let amount = i128::MAX / 2;
-    contracts.test_token.mint(&party, &(amount + 1));
+    contracts.test_token.mint(&buyer, &(amount + 1));
     let first = create_deal(
         &contracts.escrow_core,
-        &party,
-        &party,
+        &buyer,
+        &seller,
         &contracts.test_token_id,
         amount,
         86400,
     );
     contracts.escrow_core.fund(&first);
-    assert_eq!(contracts.receipt_token.balance(&party), i128::MAX - 1);
+    assert_eq!(contracts.receipt_token.balance(&buyer), amount);
+    assert_eq!(contracts.receipt_token.balance(&seller), amount);
     assert_eq!(contracts.receipt_token.total_supply(), i128::MAX - 1);
     let second = create_deal(
         &contracts.escrow_core,
-        &party,
-        &party,
+        &buyer,
+        &seller,
         &contracts.test_token_id,
         1,
         86400,
@@ -1044,12 +1095,13 @@ fn test_fund_at_supply_limit_then_overflow_preserves_prior_receipts() {
         contracts.escrow_core.get_deal(&second).state,
         DealState::Created
     );
-    assert_eq!(contracts.test_token.balance(&party), 1);
+    assert_eq!(contracts.test_token.balance(&buyer), 1);
     assert_eq!(
         contracts.test_token.balance(&contracts.escrow_core_id),
         amount
     );
-    assert_eq!(contracts.receipt_token.balance(&party), i128::MAX - 1);
+    assert_eq!(contracts.receipt_token.balance(&buyer), amount);
+    assert_eq!(contracts.receipt_token.balance(&seller), amount);
     assert_eq!(contracts.receipt_token.total_supply(), i128::MAX - 1);
 }
 
@@ -1141,7 +1193,12 @@ fn test_voluntary_burn_does_not_block_release_or_split() {
 
 // Use the actual receipt contract and Stellar asset balances, not the no-op
 // token used by escrow's unit tests. U256 provides an independent wide oracle.
-fn assert_large_settlement(amount: i128, fee_bps: u32, split_bps: u32, path: u32) {
+fn assert_large_settlement(
+    amount: i128,
+    fee_bps: u32,
+    split_bps: u32,
+    path: u32,
+) -> Result<(), TestCaseError> {
     use soroban_sdk::{token, U256};
 
     let env = Env::default();
@@ -1238,15 +1295,146 @@ fn assert_large_settlement(amount: i128, fee_bps: u32, split_bps: u32, path: u32
     };
     let buyer_share = net - seller_share;
     let deal = escrow.get_deal(&id);
-    assert_eq!(deal.state, state);
-    assert!(deal.settled);
-    assert_eq!(token.balance(&buyer), buyer_share);
-    assert_eq!(token.balance(&seller), seller_share);
-    assert_eq!(token.balance(&treasury), fee);
-    assert_eq!(token.balance(&escrow_id), 0);
-    assert_eq!(receipt.balance(&buyer), amount);
-    assert_eq!(receipt.balance(&seller), amount);
-    assert_eq!(receipt.total_supply(), amount * 2);
+    prop_assert_eq!(&deal.state, &state);
+    prop_assert!(deal.settled);
+    prop_assert!(escrow.try_release(&id).is_err());
+    prop_assert!(escrow.try_expire(&id).is_err());
+    prop_assert!(escrow.try_resolve(&id, &split_bps).is_err());
+    prop_assert_eq!(escrow.get_deal(&id), deal);
+    prop_assert_eq!(token.balance(&buyer), buyer_share);
+    prop_assert_eq!(token.balance(&seller), seller_share);
+    prop_assert_eq!(token.balance(&treasury), fee);
+    prop_assert_eq!(token.balance(&escrow_id), 0);
+    prop_assert_eq!(receipt.balance(&buyer), amount);
+    prop_assert_eq!(receipt.balance(&seller), amount);
+    prop_assert_eq!(receipt.total_supply(), amount * 2);
+    Ok(())
+}
+
+#[test]
+fn prop_settlement_conserves_funds_and_receipts() -> Result<(), TestCaseError> {
+    proptest!(
+        ProptestConfig {
+            cases: 64,
+            ..ProptestConfig::default()
+        },
+        |(
+            amount in 1_i128..(i128::MAX / 2),
+            fee_bps in 0_u32..=10_000,
+            split_bps in 0_u32..=10_000,
+            path in 0_u32..4
+        )| {
+            assert_large_settlement(amount, fee_bps, split_bps, path)?;
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn prop_open_escrow_balance_matches_funded_deals() -> Result<(), TestCaseError> {
+    proptest!(
+        ProptestConfig {
+            cases: 32,
+            ..ProptestConfig::default()
+        },
+        |(amounts in proptest::collection::vec(1_i128..=100_000, 1..6))| {
+            let env = Env::default();
+            env.mock_all_auths();
+            let contracts = setup_all_contracts(&env);
+            let buyer = Address::generate(&env);
+            let seller = Address::generate(&env);
+            let total = amounts.iter().copied().sum::<i128>();
+            contracts.test_token.mint(&buyer, &total);
+
+            for amount in amounts {
+                let deal = create_deal(
+                    &contracts.escrow_core,
+                    &buyer,
+                    &seller,
+                    &contracts.test_token_id,
+                    amount,
+                    86400,
+                );
+                contracts.escrow_core.fund(&deal);
+                prop_assert_eq!(
+                    contracts.escrow_core.get_deal(&deal).state,
+                    DealState::Funded
+                );
+            }
+
+            prop_assert_eq!(
+                contracts.test_token.balance(&contracts.escrow_core_id),
+                total
+            );
+            prop_assert_eq!(contracts.receipt_token.balance(&buyer), total);
+            prop_assert_eq!(contracts.receipt_token.balance(&seller), total);
+            prop_assert_eq!(contracts.receipt_token.total_supply(), total * 2);
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn prop_invalid_split_preserves_disputed_escrow() -> Result<(), TestCaseError> {
+    proptest!(
+        ProptestConfig {
+            cases: 32,
+            ..ProptestConfig::default()
+        },
+        |(amount in 1_i128..=1_000_000, split_bps in 10_001_u32..=20_000)| {
+            let env = Env::default();
+            env.mock_all_auths();
+            let contracts = setup_all_contracts(&env);
+            let buyer = Address::generate(&env);
+            let seller = Address::generate(&env);
+            contracts.test_token.mint(&buyer, &amount);
+            let deal = create_deal(
+                &contracts.escrow_core,
+                &buyer,
+                &seller,
+                &contracts.test_token_id,
+                amount,
+                86400,
+            );
+            contracts.escrow_core.fund(&deal);
+            contracts.escrow_core.dispute(&deal);
+            let before = contracts.escrow_core.get_deal(&deal);
+
+            prop_assert!(contracts.escrow_core.try_resolve(&deal, &split_bps).is_err());
+            prop_assert_eq!(contracts.escrow_core.get_deal(&deal), before);
+            prop_assert_eq!(
+                contracts.test_token.balance(&contracts.escrow_core_id),
+                amount
+            );
+            prop_assert_eq!(contracts.receipt_token.balance(&buyer), amount);
+            prop_assert_eq!(contracts.receipt_token.balance(&seller), amount);
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn prop_locked_admin_wiring_rejects_rebinding() -> Result<(), TestCaseError> {
+    proptest!(
+        ProptestConfig {
+            cases: 32,
+            ..ProptestConfig::default()
+        },
+        |(attempts in 1_usize..8)| {
+            let env = Env::default();
+            env.mock_all_auths();
+            let contracts = setup_all_contracts(&env);
+            contracts.receipt_token.lock_minter();
+
+            for _ in 0..attempts {
+                let replacement = Address::generate(&env);
+                prop_assert!(contracts.escrow_core.try_bind_court(&replacement).is_err());
+                prop_assert!(contracts.arbiter_court.try_bind_escrow(&replacement).is_err());
+                prop_assert!(contracts.receipt_token.try_set_minter(&replacement).is_err());
+            }
+        }
+    );
+    Ok(())
 }
 
 #[test]
@@ -1254,10 +1442,10 @@ fn test_settlement_bps_boundaries_with_real_balances() {
     for amount in [1, 101, 10_001, i128::MAX / 2] {
         for fee in [0, 100, 10_000] {
             for path in [0, 1, 3] {
-                assert_large_settlement(amount, fee, 0, path);
+                assert_large_settlement(amount, fee, 0, path).unwrap();
             }
             for split in [0, 100, 3333, 10_000] {
-                assert_large_settlement(amount, fee, split, 2);
+                assert_large_settlement(amount, fee, split, 2).unwrap();
             }
         }
     }

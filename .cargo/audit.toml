@@ -1,0 +1,19 @@
+[advisories]
+# Keep cargo audit aligned with the ignores already used by deny.toml.
+# Update this list whenever advisory dependencies are upgraded or removed.
+ignore = [
+  "RUSTSEC-2026-0387",
+  "RUSTSEC-2024-0344",
+  "RUSTSEC-2026-0620",
+  "RUSTSEC-2026-0009",
+  "RUSTSEC-2026-0543",
+  "RUSTSEC-2026-0579",
+  "RUSTSEC-2026-0578",
+  "RUSTSEC-2026-0581",
+  "RUSTSEC-2026-0576",
+  "RUSTSEC-2026-0577",
+  "RUSTSEC-2026-0580",
+  "RUSTSEC-2026-0574",
+  "RUSTSEC-2026-0582",
+  "RUSTSEC-2026-0097"
+]

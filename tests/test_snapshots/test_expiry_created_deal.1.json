@@ -359,6 +359,7 @@
       ]
     ],
     [],
+    [],
     []
   ],
   "ledger": {
@@ -813,6 +814,14 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "mlocked"
+                      },
+                      "val": {
+                        "bool": false
                       }
                     },
                     {

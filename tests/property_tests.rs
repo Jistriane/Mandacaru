@@ -239,7 +239,7 @@ fn prop_cancel_fails_after_fund() -> Result<(), TestCaseError> {
 }
 
 #[test]
-fn prop_amount_invariants_preserved() -> Result<(), TestCaseError> {
+fn prop_create_preserves_amount_and_expiry() -> Result<(), TestCaseError> {
     proptest!(|(amount in arb_amount(), expires_at in arb_expires_at())| {
         let env = Env::default();
         env.mock_all_auths();
@@ -250,15 +250,10 @@ fn prop_amount_invariants_preserved() -> Result<(), TestCaseError> {
 
         let deal_id = escrow_client.create_deal(&buyer, &seller, &token, &amount, &expires_at);
 
-        // Deal created successfully - verify by creating another
-        let deal_id2 = escrow_client.create_deal(&buyer, &seller, &token, &amount, &expires_at);
-        prop_assert_ne!(deal_id, deal_id2);
-
-        // Fee calculation should be deterministic
-        let fee_bps = 100_u32;
-        let expected_fee = (amount * fee_bps as i128) / 10000;
-        let expected_seller_net = amount - expected_fee;
-        prop_assert_eq!(expected_seller_net + expected_fee, amount);
+        let deal = escrow_client.get_deal(&deal_id);
+        prop_assert_eq!(deal.amount, amount);
+        prop_assert_eq!(deal.expires_at, expires_at);
+        prop_assert_eq!(deal.state, DealState::Created);
     });
     Ok(())
 }
@@ -309,8 +304,14 @@ fn prop_terminal_states_immutable() -> Result<(), TestCaseError> {
         escrow_client.mark_delivered(&deal_id);
         escrow_client.release(&deal_id);
 
-        // Happy path completed successfully
-        prop_assert!(true, "Release completes successfully");
+        let released = escrow_client.get_deal(&deal_id);
+        prop_assert_eq!(&released.state, &DealState::Released);
+        prop_assert!(released.settled);
+
+        env.ledger().set_timestamp(expires_at);
+        prop_assert!(escrow_client.try_release(&deal_id).is_err());
+        prop_assert!(escrow_client.try_expire(&deal_id).is_err());
+        prop_assert_eq!(escrow_client.get_deal(&deal_id), released);
     });
     Ok(())
 }
@@ -352,17 +353,14 @@ fn prop_receipt_token_transfer_disabled() -> Result<(), TestCaseError> {
         let (_admin, receipt_client) = setup_receipt_token(&env);
         let minter = Address::generate(&env);
         let from = Address::generate(&env);
+        let to = Address::generate(&env);
         receipt_client.set_minter(&minter);
 
-        // Mint to 'from'
         receipt_client.mint(&from, &amount);
-
-        // Transfer should fail (disabled by default) - verify by checking balance doesn't change
-        let balance_before = receipt_client.balance(&from);
-        // In real usage this would panic, so we just verify the transfer is not implemented
-        // The SEP-41 token has transfer disabled by default
-        let balance_after = receipt_client.balance(&from);
-        prop_assert_eq!(balance_before, balance_after);
+        prop_assert!(receipt_client.try_transfer(&from, &to, &amount).is_err());
+        prop_assert_eq!(receipt_client.balance(&from), amount);
+        prop_assert_eq!(receipt_client.balance(&to), 0);
+        prop_assert_eq!(receipt_client.total_supply(), amount);
     });
     Ok(())
 }
@@ -416,10 +414,13 @@ fn prop_reputation_non_writer_fails() -> Result<(), TestCaseError> {
 
         let (_admin, rep_client) = setup_reputation(&env);
         let writer = Address::generate(&env);
+        let non_writer = Address::generate(&env);
         let subject = Address::generate(&env);
         rep_client.add_writer(&writer);
 
-        // Non-writer would fail - verify by recording as writer works
+        prop_assert!(rep_client.try_record(&non_writer, &subject, &kind).is_err());
+        prop_assert_eq!(rep_client.get(&subject), (0, 0, 0, 0));
+
         rep_client.record(&writer, &subject, &kind);
         let (completed, disputed, won, lost) = rep_client.get(&subject);
         match kind {
@@ -429,7 +430,6 @@ fn prop_reputation_non_writer_fails() -> Result<(), TestCaseError> {
             3 => prop_assert_eq!(lost, 1),
             _ => unreachable!(),
         }
-        // In real usage, non-writer would panic
     });
     Ok(())
 }
@@ -803,5 +803,41 @@ fn prop_fee_calculation_deterministic() -> Result<(), TestCaseError> {
         let seller_receipt = receipt_client.balance(&seller);
         prop_assert_eq!(seller_receipt, amount);
     });
+    Ok(())
+}
+
+#[test]
+fn prop_invalid_action_sequences_preserve_deal_and_receipts() -> Result<(), TestCaseError> {
+    proptest!(
+        ProptestConfig {
+            cases: 32,
+            ..ProptestConfig::default()
+        },
+        |(amount in 1_i128..1_000_000_000_000_i128)| {
+            let env = Env::default();
+            env.mock_all_auths();
+            let (_admin, _treasury, _arbiter, buyer, seller, token,
+                 escrow, receipt, _reputation, _court) = setup_all_contracts(&env);
+            let deal_id = create_test_deal(&escrow, &buyer, &seller, &token, amount, 86400);
+            let created = escrow.get_deal(&deal_id);
+
+            prop_assert!(escrow.try_mark_delivered(&deal_id).is_err());
+            prop_assert!(escrow.try_release(&deal_id).is_err());
+            prop_assert!(escrow.try_dispute(&deal_id).is_err());
+            prop_assert!(escrow.try_resolve(&deal_id, &5_000_u32).is_err());
+            prop_assert_eq!(escrow.get_deal(&deal_id), created);
+            prop_assert_eq!(receipt.total_supply(), 0);
+
+            escrow.fund(&deal_id);
+            let funded = escrow.get_deal(&deal_id);
+            prop_assert!(escrow.try_cancel(&deal_id).is_err());
+            prop_assert!(escrow.try_release(&deal_id).is_err());
+            prop_assert!(escrow.try_resolve(&deal_id, &5_000_u32).is_err());
+            prop_assert_eq!(escrow.get_deal(&deal_id), funded);
+            prop_assert_eq!(receipt.balance(&buyer), amount);
+            prop_assert_eq!(receipt.balance(&seller), amount);
+            prop_assert_eq!(receipt.total_supply(), amount * 2);
+        }
+    );
     Ok(())
 }

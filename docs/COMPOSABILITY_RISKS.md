@@ -1,8 +1,10 @@
 # Cross-Contract Composability Risks — Mandacaru
 
 > **Source:** ARCHITECTURE MANDACARU.md §6 (arquivo local, fora do repositório)  
-> **Status:** Revisão local atualizada em 2026-12-01; não houve deploy, migração ou revalidação on-chain das mudanças locais, que podem divergir do contrato Futurenet. A coluna Mitigation descreve o plano; a coluna **Estado no código** descreve o código local.
+> **Status:** Revisão local atualizada em 2026-12-03; nova geração implantada na Futurenet e parcialmente revalidada. Não houve migração. A coluna Mitigation descreve o plano; a coluna **Estado no código** descreve o código local.
 > **Audited:** No — not a substitute for independent audit
+
+> **Validação 2026-12-03:** Rust 101 testes passaram/1 ignorado; Clippy, fmt, `ctg build`, build e lint do frontend passaram; Vitest 215/215, E2E Chromium 21/21 e indexador 17/17. `ctg status` e smoke de quatro versões passaram no deploy Futurenet; leituras confirmaram token, árbitro e locks. Nenhum fluxo completo, migração ou auditoria externa foi validado.
 
 ---
 
@@ -14,8 +16,8 @@
 | R2 | **Reentrância (stack)** | Crítico | Baixo | Host Soroban restringe; CEI (estado terminal ANTES de transferências) | Mock reentrante → revert | ✅ **CORRIGIDO**: `resolve`/`expire`/`release` gravam estado terminal antes; teste `test_reentrancy_protection_on_release` com token mock reentrante |
 | R3 | **Reentrância lógica** | Crítico | Baixo | Estados terminais, flag `settled`, idempotência | Dupla liquidação → falha | ✅ **CORRIGIDO**: `release` grava `Released`+`settled`; testes `test_negative_double_release_fails`, `test_negative_release_then_expire_fails` |
 | R4 | **Token arbitrário** | Alto | Baixo | Allowlist de tokens (só SAC testados) | Testes com SAC nativo + token custom | Allowlist existe; `set_token_allowed` implementado; testes usam token mock |
-| R5 | **Expiração de estado (TTL)** | Médio | Médio | `extend_ttl` em todo acesso; restore documentado | Avanço de ledger no teste | ✅ **CORRIGIDO**: `extend_deal_ttl` helper em todas operações + leitura; TTL baseado em `expires_at` |
-| R6 | **Fiação incorreta** | Alto | Baixo | One-shot (`__constructor`), `bind_*` restrito ao admin, evento `Wired`, verificação operacional; `lock_wiring` em `escrow_core`/`arbiter_court` | Testes negativos de bind | Parcial: código local implementa locks e evento; hooks os incluem, mas estado atual on-chain não revalidado. Minter, writers, tokens e árbitros não são travados |
+| R5 | **Expiração de estado (TTL)** | Médio | Médio | Extensão, validação de limites da rede e procedimento de restauração | Avanço de ledger e limites testados localmente; restauração em rede pendente | Parcial: extensão local não comprova cobertura durante toda a disputa nem restauração de estado arquivado |
+| R6 | **Fiação incorreta** | Alto | Baixo | One-shot (`__constructor`), `bind_*` restrito ao admin, evento `Wired`, verificação operacional; `lock_wiring` em `escrow_core`/`arbiter_court` | Testes negativos de bind | Parcial: locks de bind e `lock_minter` irreversível existem localmente; execução do novo lock não comprovada. Writers, tokens e árbitros continuam administráveis |
 | R7 | **Centralização** | Médio | Alto | Admin multisig; painel de árbitros v2; limitações documentadas | Documentado | `admin.require_auth()` sem enforcement de `AdminConfig`; multisig nativa Stellar depende da conta admin |
 | R8 | **Acoplamento de falha** | Alto | Baixo | **Decisão:** fundos têm prioridade; `try_call` para reputation v2 | Teste com reputation falhando | Parcial: v1 falha em `record` reverte; v2 planejado com `try_call` |
 | R9 | **Orçamento de recursos** | Médio | Baixo | Medição com simulação e `ctg estimate` | Teste caminho pesado (resolve) | `app/scripts/gas_benchmark.ts` existe; simulação de `resolve` via `ctg estimate` confirmada em 2026-11-30 (custos dentro dos limites) |
@@ -89,11 +91,12 @@
 
 **Mitigação:**
 - `extend_deal_ttl` helper chamado em **todo acesso** (create, fund, mark_delivered, release, dispute, resolve, expire, get_deal). TTL baseado em `expires_at` do deal (mínimo 5000 ledgers, máx 2M/4M) — **IMPLEMENTADO**
-- Vida útil ≥ prazo de expiração + janela de disputa
-- Procedimento de **restore** documentado (re-upload WASM + re-inicialização)
+- Ao abrir disputa, o escrow consulta `get_case` e estende o deal conforme o prazo do caso; o tribunal também estende o caso. O alvo é `2 × ceil(segundos restantes / 5) + 5000`, limitado pelo máximo de TTL da rede e respeitando os mínimos locais. A leitura adicional exige tribunal compatível; se falhar, a disputa reverte.
+- A extensão não comprova vida útil até o fim de uma disputa; limites da rede e restauração de entradas arquivadas precisam ser verificados antes de implantação.
+- O código local lê casos de `instance` e `persistent` no mesmo estado. A conversão ocorre em operações mutáveis bem-sucedidas, não em consultas simuladas; testes locais cobrem rollback. Não há demonstração de upgrade ou transferência entre contratos, e não se deve presumir que re-upload ou reinicialização restaure dados.
 - `expire(deal_id)` chamável por **qualquer conta** para evitar fundos presos
 
-**Teste:** Avançar ledger além do TTL → `get_deal` estende TTL automaticamente. `get_deal` agora funciona corretamente (lê de `persistent` com chave `(deal, deal_id)`).
+**Pendente:** testar limites de TTL, arquivamento/restauração e disputas longas na rede-alvo. Uma leitura só pode estender uma entrada acessível; não demonstra recuperação após arquivamento.
 
 ---
 
@@ -104,8 +107,8 @@
 **Mitigação:**
 - Inicialização movida para `__constructor` nos 4 contratos (init atômico) — **IMPLEMENTADO**
 - `bind_*` só aceitam chamadas do admin
-- No código local, `lock_wiring()` impede refiação dos binds em `escrow_core` e `arbiter_court` quando acionado; `bind_court` e `bind_escrow` verificam `wlocked`. Minter, writers, tokens e árbitros continuam administráveis.
-- `lock_wiring` emite evento `Wired` nos dois contratos locais; os hooks 8 e 9 de `postDeploy` declaram os locks. Execução dos hooks foi registrada; `wlocked = true` foi lido em geração anterior, não revalidado na atual.
+- No código local, `lock_wiring()` impede refiação dos binds quando acionado. `lock_minter` impede alterações do minter quando acionado; writers, tokens e árbitros continuam administráveis.
+- A configuração local inclui esses três locks; a execução histórica registrou nove hooks, antes da adição de `lock_minter`. O estado on-chain atual não foi revalidado nesta rodada.
 - `ctg status` relata artifacts e bindings, não comprova o estado interno ou os fluxos on-chain.
 
 **Teste:** `bind_court` com endereço errado → falha; `bind_court` após `lock_wiring` → falha. **Teste `test_negative_bind_court_after_lock_fails` existe.**
@@ -205,9 +208,9 @@ Cada `fund` local bem-sucedido acrescenta **2 × valor bruto** à oferta de reci
 
 - [x] `cargo fmt --check`
 - [x] `cargo clippy --workspace --exclude mandacaru-fuzz --all-targets --target x86_64-unknown-linux-gnu -- -D warnings` (0 errors)
-- [ ] `cargo test --workspace --locked --target x86_64-unknown-linux-gnu` para a árvore atual (67 testes e 3 ignorados são registro anterior; executor validou apenas escrow e integração, abaixo)
+- [x] `cargo test --workspace` para a árvore local validada em 2026-12-03 — 101 testes passaram, 1 ignorado
 - [x] Todos os testes da matriz de autorização negativa passam (14/14)
-- [ ] Property tests das invariantes I1–I7 para a árvore atual (15 pass, 3 ignorados são registro anterior)
+- [ ] Ampliar propriedades para combinações de sequência e controles de autorização além dos locks já testados. I1 e I3–I7 têm cobertura representativa; I2 é uma invariante inválida e não deve ser usada como critério de supply.
 - [ ] Build wasm reproduzível na geração atual: comparação local histórica confirmada com rustc 1.100.0 para 2026-11-30; reprodução da geração de 2026-12-01 e execução do CI GitHub pendentes
 - [x] Zero advisories críticos (`cargo audit`, `cargo deny`) — `cargo audit`: 5 vulns transitivas do soroban-sdk (ignoradas no `deny.toml`); `cargo deny check`: ✅ passa
 - [ ] Secret scan limpo (`gitleaks` no CI)
@@ -218,7 +221,7 @@ Cada `fund` local bem-sucedido acrescenta **2 × valor bruto** à oferta de reci
 
 O indexador opt-in usa SQLite local experimental e só coleta o histórico ainda disponível. Início tardio e perda de retenção são sinalizados; eventos antigos já fora da retenção não são recuperados e eventos posteriores ao ledger coberto podem faltar. O card de disputa consulta `/cases` pelo deal e pode abrir caso verificado pelo RPC mesmo com cobertura parcial ou atraso, com aviso; ausência não prova inexistência. Sem índice, consulta eventos RPC; o Tribunal permite consulta por ID. A UI obtém estado atual no RPC, não do recibo nem do índice; o endpoint local não tem autenticação própria e exige controle no proxy. Paginação é limitada a 100 por página e offset 10000; a UI rejeita listagens truncadas. Ver [instruções](../README.md#executar-o-indexador-opcional).
 
-Executor: `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado; fmt check e build offline do escrow com Stellar CLI passaram. Outro executor validou em `app` com Node 22.23.5: 130/130 Vitest, 17/17 Node do indexador, Playwright padrão 21/21 e isolado 7/7; lint sem avisos e build passou com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental. Registros frontend anteriores: 129 Vitest, 17 Node, Playwright padrão 21 e isolado 7. E2E usam mocks locais e não provam transações reais. CI remoto, transações com carteiras reais e auditoria externa permanecem pendentes.
+**Registro histórico 2026-12-01:** `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado. Frontend: 130/130 Vitest, 17/17 Node do indexador, Playwright padrão 21/21 e isolado 7/7; lint e build passaram com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental. E2E usam mocks locais e não provam transações reais. CI remoto, transações com carteiras reais e auditoria externa permanecem pendentes.
 
 ---
 

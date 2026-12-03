@@ -1,11 +1,14 @@
 import { render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import Tribunal from './Tribunal'
 
-const { getCase, getDeal } = vi.hoisted(() => ({ getCase: vi.fn(), getDeal: vi.fn() }))
+const { getArbiterCourtConfiguration, getCase, getDeal } = vi.hoisted(() => ({
+  getArbiterCourtConfiguration: vi.fn(), getCase: vi.fn(), getDeal: vi.fn(),
+}))
 vi.mock('../lib/contracts', () => ({
   isContractsConfigured: () => true,
+  getArbiterCourtConfiguration,
   getCase,
   getDeal,
 }))
@@ -18,6 +21,12 @@ vi.mock('../components/DisputeFlow', () => ({
   ),
 }))
 
+beforeEach(() => {
+  getArbiterCourtConfiguration.mockResolvedValue({
+    arbiters: [], evidenceWindowSecs: 3600, wiringLocked: true, escrowBound: true,
+  })
+})
+
 describe('Tribunal', () => {
   it('consulta o primeiro caso no ID zero e não inventa árbitros', async () => {
     getCase.mockResolvedValueOnce({
@@ -27,7 +36,22 @@ describe('Tribunal', () => {
     render(<Tribunal />)
     await waitFor(() => expect(getCase).toHaveBeenCalledWith(0))
     expect(await screen.findByText('Aberto')).toBeInTheDocument()
-    expect(screen.getByText(/lista de árbitros não está disponível/i)).toBeInTheDocument()
+    expect(await screen.findByText(/nenhum árbitro cadastrado/i)).toBeInTheDocument()
+    expect(screen.getByText('1 h')).toBeInTheDocument()
+  })
+
+  it('exibe a lista e o estado de configuração retornados pelo contrato', async () => {
+    const arbiter = 'GCNJURJXVXSSXQ32S3OEEEMKVGE7EB3MV46CUIVUP46I5DWAT5ZHGJ3C'
+    getArbiterCourtConfiguration.mockResolvedValue({
+      arbiters: [arbiter], evidenceWindowSecs: 7200, wiringLocked: true, escrowBound: false,
+    })
+    getCase.mockResolvedValue(null)
+    render(<Tribunal />)
+
+    expect(await screen.findByTitle(arbiter)).toBeInTheDocument()
+    expect(await screen.findByText('2 h')).toBeInTheDocument()
+    expect(screen.getByText('sim', { selector: 'dd' })).toBeInTheDocument()
+    expect(screen.getByText('não', { selector: 'dd' })).toBeInTheDocument()
   })
 
   it('abre diretamente um caso fora da varredura', async () => {

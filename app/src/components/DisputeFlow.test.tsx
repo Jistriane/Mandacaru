@@ -377,6 +377,60 @@ describe('DisputeFlow', () => {
     expect(mockSubmitEvidence).not.toHaveBeenCalled();
   });
 
+  it.each(['desconexão', 'desmontagem'])('interrompe a consulta do caso após %s', async (cenario) => {
+    let resolve!: (value: object) => void;
+    const pending = new Promise<object>((r) => { resolve = r; });
+    const deal = createMockDeal();
+    const onAction = vi.fn();
+    const props = { deal, caseId: 123, onClose: vi.fn(), onAction };
+    const { rerender, unmount } = render(<DisputeFlow {...props} />);
+    const input = await screen.findByPlaceholderText(/64 caracteres hexadecimais/i);
+    fireEvent.change(input, { target: { value: 'a'.repeat(64) } });
+    const open = await mockGetCase();
+    mockGetCase.mockReturnValueOnce(pending);
+    await userEvent.click(screen.getByRole('button', { name: /enviar evidência/i }));
+    if (cenario === 'desmontagem') unmount();
+    else {
+      wallet.address = null;
+      rerender(<DisputeFlow {...props} />);
+    }
+    await act(async () => resolve(open));
+    if (cenario === 'desconexão') expect(screen.getByRole('alert')).toHaveTextContent('Carteira alterada ou desconectada');
+    expect(mockSubmitEvidence).not.toHaveBeenCalled();
+    expect(onAction).toHaveBeenCalledWith('done', { dealId: deal.id });
+  });
+
+  it.each(['preparação', 'assinatura'])('interrompe evidência se a carteira mudar durante a %s', async (fase) => {
+    let resolve!: () => void;
+    const pending = new Promise<void>((r) => { resolve = r; });
+    const sent = vi.fn();
+    mockSubmitEvidence.mockImplementationOnce(async (_id, _hash, sign) => {
+      if (fase === 'preparação') await pending;
+      await sign('xdr-simulado');
+      sent();
+    });
+    if (fase === 'assinatura') mockSignTransaction.mockImplementationOnce(async () => {
+      await pending;
+      return { signedTxXdr: 'assinado' };
+    });
+    const deal = createMockDeal();
+    const props = { deal, caseId: 123, onClose: vi.fn(), onAction: vi.fn() };
+    const { rerender } = render(<DisputeFlow {...props} />);
+    const input = await screen.findByPlaceholderText(/64 caracteres hexadecimais/i);
+    fireEvent.change(input, { target: { value: 'a'.repeat(64) } });
+    await userEvent.click(screen.getByRole('button', { name: /enviar evidência/i }));
+    await waitFor(() => expect(fase === 'assinatura' ? mockSignTransaction : mockSubmitEvidence).toHaveBeenCalled());
+    wallet.address = deal.seller;
+    rerender(<DisputeFlow {...props} />);
+    wallet.address = deal.buyer;
+    rerender(<DisputeFlow {...props} />);
+    await act(async () => resolve());
+    expect(screen.getByRole('alert')).toHaveTextContent('Carteira alterada ou desconectada');
+    if (fase === 'preparação') expect(mockSignTransaction).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+    expect(props.onAction).toHaveBeenCalledWith('done', { dealId: deal.id });
+  });
+
   it('disables actions when case reading fails', async () => {
     mockGetCase.mockRejectedValue(new Error('RPC indisponível'));
     render(<DisputeFlow deal={createMockDeal()} onClose={vi.fn()} onAction={vi.fn()} />);

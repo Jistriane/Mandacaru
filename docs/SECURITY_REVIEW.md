@@ -1,12 +1,26 @@
 # Security Review Checklist — Mandacaru Escrow
 
-> **Status:** Draft — Pre-audit self-review, revisado contra o código em 2026-12-01 — deploy e wiring registrados; estado on-chain atual não revalidado nesta rodada
+> **Status:** Draft — revisão interna pré-auditoria, conferida com o código local e o deploy Futurenet de 2026-12-03; sem auditoria independente
 >
-> **Version:** v0.5 | **Date:** 2026-12-01
+> **Version:** v0.7 | **Date:** 2026-12-03
 >
 > **Scope:** 4 Soroban contracts (reputation, receipt_token, arbiter_court, escrow_core) + Frontend + Caatinga orchestration
 >
-> **Resultado:** Revisão interna; não houve deploy, migração ou revalidação on-chain das mudanças locais, que podem divergir do contrato Futurenet. CI remoto, auditoria externa e fluxos reais com carteira permanecem pendentes.
+> **Resultado:** nova geração implantada e revalidada parcialmente (status, smoke de versões e configurações). Não houve migração; CI remoto, auditoria externa e fluxos reais com carteira permanecem pendentes.
+
+**Validação 2026-12-03:** Rust 101 testes passaram e 1 foi ignorado; fmt, Clippy com `-D warnings` e `ctg build` passaram. Frontend: 215/215 Vitest e 21/21 E2E Chromium; lint e build passaram; indexador: 17/17 testes. O deploy Futurenet tem hashes registrados em `caatinga.artifacts.json`; smoke leu `version()` dos quatro contratos. Getters de configuração são somente leitura; não houve teste completo com carteira, migração ou auditoria independente.
+
+**Atualização local 2026-12-01:** foram adicionadas estimativas de TTL, storage persistente para casos do tribunal e validação com erro nomeado para caso inexistente. A margem de TTL não garante tempo de disponibilidade. As correções ainda não têm hash WASM implantado e não substituem auditoria externa.
+
+**Bloqueios para implantação:** o código local lê casos de `instance` e
+`persistent` no mesmo estado e converte casos legados em operações mutáveis
+bem-sucedidas. Isso não comprova upgrade, transferência para outro contrato ou
+restauração de entradas arquivadas. Limites de TTL e disputas longas precisam
+de verificação na rede-alvo. `lock_minter` é irreversível e aparece no binding
+local separado, não no histórico; sua execução na geração implantada não foi
+comprovada.
+
+**Registro histórico de 2026-12-01:** foram adicionados lock do minter no receipt, exigência de escrow vinculado antes do lock do tribunal e rejeição de comprador igual ao vendedor. Naquela rodada passaram 80 testes Rust e 130 Vitest; os resultados mais recentes estão registrados acima. Nenhuma implantação foi realizada.
 
 Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a versão anterior deste documento dizia; **Parcial** = faz em parte; **[VERIFICAR]** = não deu para confirmar sem rede (nenhum item restante marcado com esta tag nesta versão).
 
@@ -34,7 +48,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 | Admin functions require `admin.require_auth()` | Sim | `pause`, `unpause`, `set_token_allowed`, `bind_court`, `lock_wiring` (escrow); `bind_escrow`, `add_arbiter`, `remove_arbiter`, `lock_wiring` (court); `set_minter` (receipt); `add_writer` (reputation). O `__constructor` exige auth e define fee e treasury; `initialize` é no-op. Não existem `add_allowed_token`, `remove_allowed_token`, `set_fee_bps` nem `set_treasury`. |
 | Deal actions require correct party auth | Sim | `fund`, `release`, `dispute`, `cancel` exigem buyer; `mark_delivered` exige seller. `create_deal` exige `buyer.require_auth()` (F4 corrigido). `expire` é público por desenho. |
 | Cross-contract calls restricted to authorized contracts | Sim | `resolve` exige auth do court gravado; `open_case` exige auth do escrow gravado; `mint`/`burn` exigem auth do minter; `record` exige auth do `caller` e `caller` na lista de writers. |
-| Wiring locked after deployment (`lock_wiring()`) | Parcial | No código local existe em `escrow_core` e `arbiter_court`: `bind_court` e `bind_escrow` verificam `wlocked`, e `lock_wiring` emite `Wired`. Os nove hooks de `postDeploy` incluem ambos os locks. `set_minter`, writers, tokens e árbitros não são travados por eles. `wlocked = true` foi registrado para geração anterior; estado on-chain atual não revalidado. |
+| Wiring locked after deployment (`lock_wiring()`) | Parcial | Os locks de escrow e tribunal protegem os respectivos binds. A configuração local também inclui `lock_minter` irreversível; writers, tokens e árbitros não são travados por esses locks. A execução histórica registrou nove hooks, antes da adição local de `lock_minter`; o estado atual não foi revalidado nesta rodada. |
 | Initialization protected | Sim | Inicialização movida para `__constructor` nos 4 contratos (F5 corrigido). `initialize()` mantido para compatibilidade (no-op). |
 | Reentrancy | Parcial | O host Soroban restringe reentrada na pilha. `resolve`, `expire` e `release` gravam o estado terminal antes das chamadas externas. |
 
@@ -82,9 +96,9 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 
 | Check | Status | Evidence |
 |-------|--------|----------|
-| `extend_ttl` em todo acesso | Sim | Helper `extend_deal_ttl` chamado em todas operações (create, fund, mark_delivered, release, dispute, resolve, expire, get_deal). TTL baseado em `expires_at` do deal (mínimo 5000 ledgers, máx 2M/4M). |
-| Deals em storage instance | Não | Deals movidos para `persistent` storage com chave `(deal, deal_id)` (F4 corrigido). Cases permanecem em instance (baixo volume). |
-| TTL budget adequado | Sim | TTL escala com expiração do deal. Deals de longo prazo mantidos vivos. |
+| `extend_ttl` nos caminhos de deal e caso | Parcial | O deal usa `expires_at`; ao abrir disputa recebe extensão adicional baseada no prazo obtido de `get_case`. O caso usa o prazo da disputa. Para disputa: `2 × ceil(segundos restantes / 5) + 5000`, respeitando mínimos locais e máximo da rede. |
+| Storage de deals e casos | Parcial | Deals usam `persistent`; casos novos também. No mesmo estado, casos legados são lidos de `instance` e convertidos por operação mutável bem-sucedida. Transferência entre contratos e restauração de arquivos não foram demonstradas. |
+| TTL budget adequado | Não comprovado | A margem depende de estimativa de 5 s por ledger e é limitada pelo máximo da rede; pode não cobrir toda a disputa. Custos, arquivamento/restauração e disputas longas precisam de validação. |
 
 ### 1.7 Emergency Controls
 
@@ -116,6 +130,7 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 | Check | Status | Evidence |
 |-------|--------|----------|
 | Simulação antes de assinar | **Sim (código)** | `signAndSubmitHelper` usa `rpc.simulateTransaction` e `assembleTransaction` com a simulação, conta real via `horizon.loadAccount` e polling `getTransaction`. Fluxo real com carteira ainda não validado. |
+| Corpo da transação após assinatura | Sim (código) | O corpo XDR retornado pela carteira deve coincidir com o preparado; assinaturas adicionadas não alteram a comparação. Isso não valida a assinatura nem a compatibilidade das carteiras reais. |
 | Network passphrase | **Sim** | Configurável via `VITE_NETWORK`, `VITE_RPC_URL`, `VITE_NETWORK_PASSPHRASE` no `.env`. Default: Futurenet. |
 | User confirms each transaction | Sim | A carteira pede assinatura por transação. |
 | No private keys in frontend | Sim | Assinatura pela carteira. |
@@ -128,7 +143,8 @@ Legenda: **Sim** = confirmado no código; **Não** = o código não faz o que a 
 |-------|--------|----------|
 | Seller address format | Sim (UI) | `Novo.tsx` valida chave pública Stellar G com `StrKey`; valida também comprador. A falha E2E de 2026-11-29 pertence à rodada anterior. |
 | Seller ≠ buyer | Sim (só UI) | O contrato aceita buyer = seller. |
-| Amount > 0, expiração 1-365 dias | Sim (UI) | `Novo.tsx` limita valor a 7 casas e i128; prazo inteiro calculado a partir do relógio local, não do ledger. |
+| Amount > 0, expiração 1-365 dias | Sim (UI) | `Novo.tsx` consulta decimais do token via RPC (0–255), limita casas e valor i128 e reconsulta antes de publicar; isso não garante imutabilidade do token nem prova sua rede ou permissão. Prazo inteiro calculado a partir do relógio local, não do ledger. |
+| Troca de carteira nas ações | Parcial (UI) | Na criação, ações do deal e disputa, mudanças de endereço observadas pela interface durante revalidação, preparação ou assinatura interrompem antes do envio; depende do provedor, não cancela envio já realizado e carece de validação com carteiras reais. |
 | XSS | Sim | Sem `dangerouslySetInnerHTML`. |
 
 Sem índice, o card de disputa consulta eventos RPC desde `oldestLedger`, limitados à retenção; Tribunal varre IDs 0–49 e pode interromper em erro. Com índice SQLite experimental opt-in, Painel e Tribunal validam identidade e cobertura, descobrem IDs e leem estado atual no RPC, sem fallback silencioso. O card consulta `/cases` pelo deal e pode abrir caso verificado pelo RPC mesmo com cobertura parcial ou atraso, com aviso; ausência não prova inexistência. Consulta por ID no Tribunal é alternativa. O serviço local não tem autenticação própria: restringir acesso e carga no proxy reverso do mesmo domínio. Limites: 100 itens/página, offset 10000 e IDs seguros JavaScript na UI; cobertura parcial e mais recente podem omitir eventos, e eventos já fora da retenção não são recuperados.
@@ -187,9 +203,9 @@ Recibos são históricos e agregados: saldo e oferta não provam custódia atual
 
 | Item | Status |
 |------|--------|
-| Testes | Executor: `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado; fmt check e build offline do escrow com Stellar CLI passaram. Outro executor validou frontend em `app` com Node 22.23.5: 130/130 Vitest, 17/17 Node do indexador, Playwright padrão 21/21 e isolado 7/7; lint sem avisos e build passou com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental. Registros anteriores: 129 Vitest, 17 Node, Playwright padrão 21 e isolado 7. E2E usam mocks locais e não comprovam transações reais. CI remoto e auditoria externa pendentes. |
+| Testes | **Mais recente (2026-12-03):** Rust 101 passaram/1 ignorado; Vitest 215/215; indexador 17/17; Playwright padrão 21/21 e isolado 7/7; lint, build Vite, `ctg build`, fmt e Clippy passaram. Inclui getters públicos de configuração (somente leitura) e mantém as propriedades financeiras, locks e imutabilidade terminal. E2E usam mocks locais e não comprovam transações reais. SQLite é experimental; CI remoto e auditoria externa pendentes. |
 | Code coverage > 80% (contracts) | **Não** — nenhuma medição de cobertura no repo ou no CI (recomendado: `cargo tarpaulin` ou `grcov`) |
-| Property tests (proptest) | Existem; registro anterior de 15 aprovados e 3 ignorados não caracteriza a execução atual; a maioria checa aritmética local, não chama os contratos |
+| Property tests (proptest) | Representativa: 17 passaram/1 ignorado em `property_tests.rs`; integração exercita I1 e I3–I7, incluindo tentativas de liquidação duplicada e locks. I2 é uma invariante inválida; cobertura de combinações adicionais e outros controles de autorização ainda está pendente. |
 | Fuzz targets | Sim, 4 targets; corrigidos para os constructors atuais |
 | Static analysis (clippy -D warnings) | **Sim** — `cargo clippy --workspace --all-targets -- -D warnings` passa sem warnings |
 | `cargo fmt --check` | **Sim** — passa |

@@ -1,5 +1,6 @@
 import { signAndSubmitHelper, simulateTransaction, getRpc, SorobanRpcApi } from './stellar';
 import type { Deal, DealState } from '../types/contracts';
+import { supportedDecimals } from '../types/contracts';
 import { NETWORK_PASSPHRASE } from './network';
 import {
   Contract,
@@ -220,6 +221,82 @@ function simulationValue(result: SorobanRpcApi.SimulateTransactionResponse): xdr
   if (SorobanRpcApi.isSimulationRestore(result)) throw new Error('Simulation requires restoration');
   if (!result.result?.retval) throw new Error('Contract returned no value');
   return result.result.retval;
+}
+
+function simulationU32(value: xdr.ScVal, name: string): number {
+  if (value.switch().name !== 'scvU32') throw new Error(`Invalid ${name} returned by contract`);
+  return value.u32();
+}
+
+function simulationBool(value: xdr.ScVal, name: string): boolean {
+  if (value.switch().name !== 'scvBool') throw new Error(`Invalid ${name} returned by contract`);
+  return value.b();
+}
+
+export interface EscrowConfiguration {
+  feeBps: number;
+  paused: boolean;
+  wiringLocked: boolean;
+  allowedTokenCount: number;
+}
+
+export async function getEscrowConfiguration(): Promise<EscrowConfiguration> {
+  const contract = getEscrowContract();
+  const values = await Promise.all([
+    simulateCall(contract, 'get_fee_bps', []),
+    simulateCall(contract, 'is_paused', []),
+    simulateCall(contract, 'is_wiring_locked', []),
+    simulateCall(contract, 'get_allowed_token_count', []),
+  ]);
+  return {
+    feeBps: simulationU32(simulationValue(values[0]), 'fee_bps'),
+    paused: simulationBool(simulationValue(values[1]), 'paused'),
+    wiringLocked: simulationBool(simulationValue(values[2]), 'wiring_locked'),
+    allowedTokenCount: simulationU32(simulationValue(values[3]), 'allowed_token_count'),
+  };
+}
+
+export interface ArbiterCourtConfiguration {
+  arbiters: string[];
+  evidenceWindowSecs: number;
+  wiringLocked: boolean;
+  escrowBound: boolean;
+}
+
+export async function getArbiterCourtConfiguration(): Promise<ArbiterCourtConfiguration> {
+  const contract = getCourtContract();
+  const values = await Promise.all([
+    simulateCall(contract, 'get_arbiters', []),
+    simulateCall(contract, 'get_evidence_window_secs', []),
+    simulateCall(contract, 'is_wiring_locked', []),
+    simulateCall(contract, 'is_escrow_bound', []),
+  ]);
+  const arbitersValue = simulationValue(values[0]);
+  if (arbitersValue.switch().name !== 'scvVec') throw new Error('Invalid arbiters list returned by contract');
+  const arbitersScVal = arbitersValue.vec();
+  if (!arbitersScVal) throw new Error('Invalid arbiters list returned by contract');
+  const arbiters = arbitersScVal.map((value) => {
+    if (value.switch().name !== 'scvAddress') throw new Error('Invalid arbiter address returned by contract');
+    return Address.fromScVal(value).toString();
+  });
+  const windowValue = simulationValue(values[1]);
+  if (windowValue.switch().name !== 'scvU64') throw new Error('Invalid evidence window returned by contract');
+  const evidenceWindowSecs = Number(windowValue.u64());
+  if (!Number.isSafeInteger(evidenceWindowSecs)) throw new Error('Evidence window exceeds the supported range');
+  return {
+    arbiters,
+    evidenceWindowSecs,
+    wiringLocked: simulationBool(simulationValue(values[2]), 'wiring_locked'),
+    escrowBound: simulationBool(simulationValue(values[3]), 'escrow_bound'),
+  };
+}
+
+export async function getTokenDecimals(token: string): Promise<number> {
+  const value = simulationValue(await simulateCall(new Contract(token), 'decimals', []));
+  if (value.switch().name !== 'scvU32') throw new Error('Resposta inválida para decimais do token');
+  const decimals = value.u32();
+  if (!supportedDecimals(decimals)) throw new Error('Decimais do token não suportados (máximo 255)');
+  return decimals;
 }
 
 // ============================================================================

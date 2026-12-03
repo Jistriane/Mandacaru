@@ -29,6 +29,7 @@ export default defineConfig({
   },
   postDeploy: [
     { contract: "receipt_token", method: "set_minter", args: { minter: "\\${contracts.escrow_core.contractId}" } },
+    { contract: "receipt_token", method: "lock_minter", args: {} },
     { contract: "reputation", method: "add_writer", args: { writer: "\\${contracts.escrow_core.contractId}" } },
     { contract: "reputation", method: "add_writer", args: { writer: "\\${contracts.arbiter_court.contractId}" } },
     { contract: "arbiter_court", method: "bind_escrow", args: { escrow: "\\${contracts.escrow_core.contractId}" } },
