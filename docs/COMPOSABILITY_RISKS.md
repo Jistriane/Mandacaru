@@ -1,232 +1,154 @@
-# Cross-Contract Composability Risks — Mandacaru
-
-> **Source:** ARCHITECTURE MANDACARU.md §6 (arquivo local, fora do repositório)  
-> **Status:** Revisão local atualizada em 2026-12-03; nova geração implantada na Futurenet e parcialmente revalidada. Não houve migração. A coluna Mitigation descreve o plano; a coluna **Estado no código** descreve o código local.
-> **Audited:** No — not a substitute for independent audit
-
-> **Validação 2026-12-03:** Rust 101 testes passaram/1 ignorado; Clippy, fmt, `ctg build`, build e lint do frontend passaram; Vitest 215/215, E2E Chromium 21/21 e indexador 17/17. `ctg status` e smoke de quatro versões passaram no deploy Futurenet; leituras confirmaram token, árbitro e locks. Nenhum fluxo completo, migração ou auditoria externa foi validado.
-
----
-
-## Risk Matrix
-
-| ID | Risk | Impact | Likelihood | Mitigation (plano) | Test | Estado no código (2026-11-29 — **ATUALIZADO**) |
-|----|------|--------|------------|------------|------|------|
-| R1 | **Upgrade de dependência** | Alto | Médio | `version()` + `interface_id` checks no bind; `wasmHash` pinado em artifacts; timelock 48h | Upgrade com wasm incompatível → falha controlada | Parcial: `version()` existe; sem `interface_id`, sem checagem no bind, sem timelock, sem upgrade |
-| R2 | **Reentrância (stack)** | Crítico | Baixo | Host Soroban restringe; CEI (estado terminal ANTES de transferências) | Mock reentrante → revert | ✅ **CORRIGIDO**: `resolve`/`expire`/`release` gravam estado terminal antes; teste `test_reentrancy_protection_on_release` com token mock reentrante |
-| R3 | **Reentrância lógica** | Crítico | Baixo | Estados terminais, flag `settled`, idempotência | Dupla liquidação → falha | ✅ **CORRIGIDO**: `release` grava `Released`+`settled`; testes `test_negative_double_release_fails`, `test_negative_release_then_expire_fails` |
-| R4 | **Token arbitrário** | Alto | Baixo | Allowlist de tokens (só SAC testados) | Testes com SAC nativo + token custom | Allowlist existe; `set_token_allowed` implementado; testes usam token mock |
-| R5 | **Expiração de estado (TTL)** | Médio | Médio | Extensão, validação de limites da rede e procedimento de restauração | Avanço de ledger e limites testados localmente; restauração em rede pendente | Parcial: extensão local não comprova cobertura durante toda a disputa nem restauração de estado arquivado |
-| R6 | **Fiação incorreta** | Alto | Baixo | One-shot (`__constructor`), `bind_*` restrito ao admin, evento `Wired`, verificação operacional; `lock_wiring` em `escrow_core`/`arbiter_court` | Testes negativos de bind | Parcial: locks de bind e `lock_minter` irreversível existem localmente; execução do novo lock não comprovada. Writers, tokens e árbitros continuam administráveis |
-| R7 | **Centralização** | Médio | Alto | Admin multisig; painel de árbitros v2; limitações documentadas | Documentado | `admin.require_auth()` sem enforcement de `AdminConfig`; multisig nativa Stellar depende da conta admin |
-| R8 | **Acoplamento de falha** | Alto | Baixo | **Decisão:** fundos têm prioridade; `try_call` para reputation v2 | Teste com reputation falhando | Parcial: v1 falha em `record` reverte; v2 planejado com `try_call` |
-| R9 | **Orçamento de recursos** | Médio | Baixo | Medição com simulação e `ctg estimate` | Teste caminho pesado (resolve) | `app/scripts/gas_benchmark.ts` existe; simulação de `resolve` via `ctg estimate` confirmada em 2026-11-30 (custos dentro dos limites) |
-| R10 | **Divergência de versões** | Alto | Baixo | Versões pinadas, `Cargo.lock`, devcontainer, `ctg doctor` no CI | Gate de CI | `ctg doctor` não roda no CI; `wasmHash` reproduzível localmente com rustc 1.100.0 (confirmado: hashes do build local batem com `caatinga.artifacts.json` da geração 2026-11-30) |
-
----
-
-## Detailed Risk Analysis
-
-### R1 — Upgrade de Dependência
-
-**Cenário:** Novo wasm do `arbiter_court` altera a assinatura de `resolve` e quebra o `escrow_core`.
-
-**Mitigação:**
-- Cada contrato expõe `version()` (retorna 1). `interface_id` **não existe**.
-- `bind_court` / `bind_escrow` **não** validam versão (plano)
-- `wasmHash` pinado em `caatinga.artifacts.json` por rede
-- Timelock de upgrade: **não implementado** (os contratos não têm função de upgrade)
-- Plano: `ctg upgrade` → `migrate` → `rollback` se necessário
-
-**Teste:** Deploy wasm incompatível (assinatura alterada) → `bind` deve falhar.
-
----
-
-### R2 — Reentrância (Stack)
-
-**Cenário:** Token malicioso ou ciclo A → B → A via chamadas cross-contract.
-
-**Mitigação:**
-- Host Soroban restringe reentrada na pilha de chamadas
-- **Checks-Effects-Interactions:** Estado terminal gravado **antes** das transferências
-- Estado real no código:
-  - `resolve()` grava `Resolved` + `settled = true` antes de `settle_with_split()`.
-  - `expire()` grava o estado terminal + `settled = true` antes de `settle()`/`settle_refund()`.
-  - `release()` grava `Released` + `settled = true` antes de `settle()` (**CORRIGIDO**).
-
-**Teste:** Contrato mock que chama de volta `release()` durante `token.transfer` → deve reverter. **Teste `test_reentrancy_protection_on_release` adicionado.**
-
----
-
-### R3 — Reentrância Lógica
-
-**Cenário:** `resolve` ou `release` repetido em transações distintas.
-
-**Mitigação:**
-- Estados terminais (`Released`, `Resolved`, `Refunded`, `Cancelled`)
-- Flag `settled: bool` no struct `Deal`
-- Validação: `assert!(!deal.settled, "Already settled")` existe em `resolve`, `expire` e `release` (**CORRIGIDO**).
-- Idempotência: `release` → `release` falha; `release` → `expire` falha.
-
-**Teste:** `release` → `resolve` falha; `release` → `release` falha; `release` → `expire` falha. **Testes `test_negative_double_release_fails` e `test_negative_release_then_expire_fails` adicionados.**
-
----
-
-### R4 — Token Arbitrário
-
-**Cenário:** Token com taxas ocultas, bloqueios, ou falhas intencionais.
-
-**Mitigação:**
-- Allowlist de tokens (`set_token_allowed`) — só SAC testados
-- Admin controla adição/remoção
-- Transferências usam `token_client::TokenClient` (interface SEP-41 padrão)
-
-**Teste:** Token mock com taxa de 50% → deve falhar ou ser rejeitado pela allowlist.
-
----
-
-### R5 — Expiração de Estado (TTL)
-
-**Cenário:** Estado do depósito arquivado durante a vida do negócio.
-
-**Mitigação:**
-- `extend_deal_ttl` helper chamado em **todo acesso** (create, fund, mark_delivered, release, dispute, resolve, expire, get_deal). TTL baseado em `expires_at` do deal (mínimo 5000 ledgers, máx 2M/4M) — **IMPLEMENTADO**
-- Ao abrir disputa, o escrow consulta `get_case` e estende o deal conforme o prazo do caso; o tribunal também estende o caso. O alvo é `2 × ceil(segundos restantes / 5) + 5000`, limitado pelo máximo de TTL da rede e respeitando os mínimos locais. A leitura adicional exige tribunal compatível; se falhar, a disputa reverte.
-- A extensão não comprova vida útil até o fim de uma disputa; limites da rede e restauração de entradas arquivadas precisam ser verificados antes de implantação.
-- O código local lê casos de `instance` e `persistent` no mesmo estado. A conversão ocorre em operações mutáveis bem-sucedidas, não em consultas simuladas; testes locais cobrem rollback. Não há demonstração de upgrade ou transferência entre contratos, e não se deve presumir que re-upload ou reinicialização restaure dados.
-- `expire(deal_id)` chamável por **qualquer conta** para evitar fundos presos
-
-**Pendente:** testar limites de TTL, arquivamento/restauração e disputas longas na rede-alvo. Uma leitura só pode estender uma entrada acessível; não demonstra recuperação após arquivamento.
-
----
-
-### R6 — Fiação Incorreta
-
-**Cenário:** Endereços trocados ou refiação maliciosa.
-
-**Mitigação:**
-- Inicialização movida para `__constructor` nos 4 contratos (init atômico) — **IMPLEMENTADO**
-- `bind_*` só aceitam chamadas do admin
-- No código local, `lock_wiring()` impede refiação dos binds quando acionado. `lock_minter` impede alterações do minter quando acionado; writers, tokens e árbitros continuam administráveis.
-- A configuração local inclui esses três locks; a execução histórica registrou nove hooks, antes da adição de `lock_minter`. O estado on-chain atual não foi revalidado nesta rodada.
-- `ctg status` relata artifacts e bindings, não comprova o estado interno ou os fluxos on-chain.
-
-**Teste:** `bind_court` com endereço errado → falha; `bind_court` após `lock_wiring` → falha. **Teste `test_negative_bind_court_after_lock_fails` existe.**
-
----
-
-### R7 — Centralização
-
-**Cenário:** Admin único ou árbitro único; censura ou conluio.
-
-**Mitigação:**
-- `AdminConfig` armazena signers e threshold nos quatro contratos, mas `check_admin_auth` chama `admin.require_auth()` sem ler essa configuração. `set_admin_config` não implementa multisig nem altera o admin.
-- Decisão: multisig nativa da conta Stellar admin, distinta de `AdminConfig`; ainda não configurada nem verificada.
-- Painel de árbitros descentralizado planejado para v2 (stake/slashing)
-- Limitações documentadas explicitamente
-- `pause()`/`unpause()` exigem o admin; `pause` bloqueia só `create_deal` e `fund`
-
----
-
-### R8 — Acoplamento de Falha
-
-**Cenário:** Falha em `reputation.record` bloqueia liquidação de fundos.
-
-**Decisão de Projeto:** **Fundos têm prioridade.**
-
-**Mitigação Atual (v1):** `reputation.record` chamado após transferências; se falhar, transação reverte tudo (atomicidade). Funda não ficam presas, mas liquidação falha.
-
-**Evolução (v2):** `try_call` para `reputation` com evento de falha (`ReputationRecordFailed`), permitindo liquidação prosseguir. Reputação pode ser reconciliada off-chain.
-
-**Teste:** Mock `reputation` que falha → v1: revert total; v2: liquidação prossegue + evento.
-
----
-
-### R9 — Orçamento de Recursos
-
-**Cenário:** `resolve` com até 3 transferências e 4 records excede limites de CPU/memória. No código local a resolução não queima recibos.
-
-**Mitigação:**
-- Medição com simulação (`ctg estimate` / `stellar contract invoke --send=no`)
-- Otimização: batch de records se necessário
-- Monitoramento contínuo em testnet
-
-**Teste:** Simular `resolve` com split complexo → verificar CPU/memória < limites. **Confirmado em 2026-11-30: simulação via `ctg estimate` mostra custos dentro dos limites da Futurenet.**
-
----
-
-### R10 — Divergência de Versões
-
-**Cenário:** SDK, CLI ou protocolo mudam comportamento.
-
-**Mitigação:**
-- Versões pinadas em `Cargo.lock` + `package-lock.json`
-- Devcontainer com versões fixas (Rust 1.100, Stellar CLI 28, Node 22)
-- `ctg doctor` no CI: **não configurado** no `ci.yml`
-- `wasmHash` reproduzível: **confirmado** — build local com rustc 1.100.0 produz hashes idênticos aos de `caatinga.artifacts.json` (geração 2026-11-30)
-
----
-
-## Test Matrix (Matriz 7.3 do ARCHITECTURE.md)
-
-### Autorização Negativa (devem falhar)
-
-| # | Cenário | Contrato | Método | Esperado | Status |
-|---|---------|----------|--------|----------|--------|
-| 1 | Mint por conta ≠ minter | receipt_token | `mint` | Falha | ✅ Testado |
-| 2 | Record por conta fora de writers | reputation | `record` | Falha | ✅ Testado |
-| 3 | Resolve por conta ≠ court fiado | escrow_core | `resolve` | Falha | ✅ Testado |
-| 4 | Open_case por conta ≠ escrow fiado | arbiter_court | `open_case` | Falha | ✅ Testado |
-| 5 | Rule por árbitro não designado | arbiter_court | `rule` | Falha | ✅ Testado |
-| 6 | Rule antes do fim da janela | arbiter_court | `rule` | Falha | ✅ Testado |
-| 7 | Fund sem auth do comprador / valor divergente | escrow_core | `fund` | Falha | ✅ Testado |
-| 8 | Bind_* após lock_wiring | escrow_core, arbiter_court | `bind_*` | Falha | Código verifica ambos; teste citado `test_negative_bind_court_after_lock_fails` cobre escrow |
-| 9 | Dispute com allowlist de árbitros vazia | escrow_core | `dispute` | Falha (`No arbiters available`) | ✅ Testado (`test_open_case_no_arbiters_fails`) |
-| 10 | Dupla liquidação (release → resolve) | escrow_core | `release`/`resolve` | Falha | ✅ Testado (`test_negative_double_settlement_release_then_resolve_fails`) |
-| 11 | Contrato reentrante mock | escrow_core | `release` | Falha | ✅ Testado (`test_reentrancy_protection_on_release`) |
-| 12 | `release` duas vezes / `release` → `expire` | escrow_core | `release`/`expire` | Falha | ✅ **CORRIGIDO** (`test_negative_double_release_fails`, `test_negative_release_then_expire_fails`) |
-| 13 | `create_deal` sem auth do buyer | escrow_core | `create_deal` | Falha | ✅ **CORRIGIDO** (`buyer.require_auth()` implementado) |
-| 14 | `rule` com `split_bps` > 10000 | arbiter_court → escrow_core | `rule`/`resolve` | Falha | ✅ **CORRIGIDO** (validação `split_bps <= 10000` sobre `amount_after_fee`; `buyer_refund` nunca negativo; teste `test_resolve_full_split_after_fee_succeeds`) |
-
-### Invariantes Financeiras (I1–I7)
-
-| ID | Invariante | Verificação |
-|----|------------|-------------|
-| I1 | Saldo token no escrow = soma depósitos abertos | Property test |
-| I2 | Supply recibo = soma depósitos financiados não liquidados | **Não é invariante válida:** localmente `fund` cunha dois recibos históricos agregados, um para cada parte, cada um pelo bruto; se um mint falhar, todo `fund` reverte. `release`, refund e `resolve` não os alteram; cancelamento antes de `fund` não cunha. `burn_from` permite queima voluntária com allowance. Unidades brutas de tokens diversos são somadas sem identificar token ou converter decimais; saldo/oferta não comprovam custódia. |
-| I3 | `seller_net + fee + buyer_refund = amount` | `split_bps <= 10000` sobre `amount_after_fee`; taxa e split preservam truncamento inteiro por quociente e resto, evitando overflow intermediário da multiplicação por bps. |
-| I4 | Estados terminais não transitam | Unit (state machine) + testes double-settlement |
-| I5 | `split_bps ≤ 10000` | Unit (validation) |
-| I6 | Cada deposit liquidado no máximo uma vez | Integration + testes double-settlement |
-| I7 | Binds de escrow/court não mudam após seus locks; outros parâmetros administrativos não são travados | Código e teste negativo de bind no escrow |
-
-Cada `fund` local bem-sucedido acrescenta **2 × valor bruto** à oferta de recibos. Próximo ao limite de `i128`, overflow na oferta ou nos saldos pode impedir novas cunhagens e reverter atomicamente todo o financiamento, incluindo a transferência. Numa eventual migração, não se deve pressupor equivalência entre recibos de deals anteriores e os do modelo local; não houve migração ou revalidação on-chain.
-
----
-
-## Quality Gates (Bloqueiam Release)
-
-- [x] `cargo fmt --check`
-- [x] `cargo clippy --workspace --exclude mandacaru-fuzz --all-targets --target x86_64-unknown-linux-gnu -- -D warnings` (0 errors)
-- [x] `cargo test --workspace` para a árvore local validada em 2026-12-03 — 101 testes passaram, 1 ignorado
-- [x] Todos os testes da matriz de autorização negativa passam (14/14)
-- [ ] Ampliar propriedades para combinações de sequência e controles de autorização além dos locks já testados. I1 e I3–I7 têm cobertura representativa; I2 é uma invariante inválida e não deve ser usada como critério de supply.
-- [ ] Build wasm reproduzível na geração atual: comparação local histórica confirmada com rustc 1.100.0 para 2026-11-30; reprodução da geração de 2026-12-01 e execução do CI GitHub pendentes
-- [x] Zero advisories críticos (`cargo audit`, `cargo deny`) — `cargo audit`: 5 vulns transitivas do soroban-sdk (ignoradas no `deny.toml`); `cargo deny check`: ✅ passa
-- [ ] Secret scan limpo (`gitleaks` no CI)
-- [ ] `ctg doctor`, `deploy`, `wire`, `status` limpos em testnet limpa (`wire` não é idempotente: executar uma vez por deploy; em redeploy, aplicar o wiring com `ctg invoke`)
-- [x] Este documento atualizado
-
-## Descoberta e evidência da rodada
-
-O indexador opt-in usa SQLite local experimental e só coleta o histórico ainda disponível. Início tardio e perda de retenção são sinalizados; eventos antigos já fora da retenção não são recuperados e eventos posteriores ao ledger coberto podem faltar. O card de disputa consulta `/cases` pelo deal e pode abrir caso verificado pelo RPC mesmo com cobertura parcial ou atraso, com aviso; ausência não prova inexistência. Sem índice, consulta eventos RPC; o Tribunal permite consulta por ID. A UI obtém estado atual no RPC, não do recibo nem do índice; o endpoint local não tem autenticação própria e exige controle no proxy. Paginação é limitada a 100 por página e offset 10000; a UI rejeita listagens truncadas. Ver [instruções](../README.md#executar-o-indexador-opcional).
-
-**Registro histórico 2026-12-01:** `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado. Frontend: 130/130 Vitest, 17/17 Node do indexador, Playwright padrão 21/21 e isolado 7/7; lint e build passaram com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental. E2E usam mocks locais e não provam transações reais. CI remoto, transações com carteiras reais e auditoria externa permanecem pendentes.
-
----
-
-## References
-
-- ARCHITECTURE MANDACARU.md §6 (arquivo local, não versionado)
-- [DEPLOY.md](DEPLOY.md) — Deploy real com hashes e links
-- Soroban Docs: [Authorization](https://soroban.stellar.org/docs/learn/authorization), [TTL](https://soroban.stellar.org/docs/learn/ttl), [Upgrades](https://soroban.stellar.org/docs/learn/upgrades)
+# Mandacaru — riscos de composabilidade
+
+> **Data:** 2026-12-03
+> **Status:** protótipo. O grafo foi reconciliado com a implementação local em 2026-12-04; este documento não é auditoria nem comprova que os contratos implantados ou seus fluxos foram verificados independentemente.
+
+## Escopo
+
+Este documento cobre interações entre contratos, armazenamento/TTL, token, RPC, frontend e indexador. Não é auditoria nem prova de disponibilidade.
+
+## Grafo de dependências
+
+```mermaid
+flowchart TD
+    UI[Frontend] -->|leituras, simulação e transações| RPC[Stellar RPC]
+    UI -->|conta e sequência| H[Horizon]
+    UI -->|assina transação preparada| W[Carteira]
+    UI -.->|descoberta opcional same-origin| I[Indexador Node]
+    I -->|eventos DealCreated / CaseOpened| RPC
+    I --> DB[(SQLite: eventos e checkpoints)]
+    RPC --> E[escrow_core]
+    RPC --> C[arbiter_court]
+    RPC --> R[receipt_token]
+    RPC --> P[reputation]
+    RPC --> T[Token permitido]
+    E <-->|open_case / resolve| C
+    E -->|fund: mint bruto| R
+    E -->|record| P
+    C -->|record| P
+    E -->|transferências| T
+```
+
+## Riscos
+
+| ID | Risco | Impacto | Controle/validação necessária |
+|---|---|---|---|
+| C-01 | TTL do deal insuficiente ou estimado com premissas erradas | Deal pode ser arquivado antes de concluir | Avanço de ledger em rede de teste, limites e margem; monitorar/restaurar |
+| C-02 | Estado de instância expirar/arquivar | Chamadas podem falhar até restauração | Testar TTL de instance, restore, custos e disponibilidade |
+| C-03 | Casos e deals atravessarem períodos longos | Disputa pode ficar indisponível | Testar extensão de TTL do caso e do deal em todas as transições |
+| C-04 | `ctg wire` repetido após locks | Falha parcial, estado divergente ou geração inutilizável | Inspecionar cada hook; aplicar somente pendentes; sem retry cego |
+| C-05 | Falha em chamada escrow ↔ tribunal | Disputa ou liquidação pode reverter | Testar falhas, rollback atômico, timeout e compatibilidade de interfaces |
+| C-06 | Falha em reputation durante liquidação | Pode reverter operação conforme comportamento do contrato | Confirmar comportamento no código implantado e testar; definir se deve ser best-effort |
+| C-07 | Token allowlisted com decimais/semântica diferentes | Valores exibidos ou calculados incorretamente | Consultar decimais, revisar conversões e validar token permitido on-chain |
+| C-08 | Recibos agregados de ativos distintos | Saldo pode parecer representar valor/custódia que não representa | Não agregar economicamente; identificar token/unidades em uma versão futura |
+| C-09 | Indexador incompleto ou atrasado | Deal/caso não aparece na descoberta | Expor cobertura e atraso; leitura direta RPC; ausência não significa inexistência |
+| C-10 | RPC com retenção limitada | Eventos antigos indisponíveis | Registrar ledger de origem; testar provedores e estratégia de arquivo |
+| C-11 | Nova geração sem migração | Dados antigos não aparecem nos contratos novos | Não prometer continuidade; plano de migração com reconciliação e proteção contra duplicação |
+| C-12 | Carteira, RPC, passphrase e IDs em redes diferentes | Simulação/envio falha ou atinge rede inesperada | Validar configuração conjunta e mostrar rede real; testar troca de conta/rede |
+
+## Indexador
+
+O indexador é opcional e não é fonte autoritativa do estado atual:
+
+- usa eventos disponíveis no RPC e checkpoints locais;
+- pode iniciar depois da origem e ter lacunas;
+- eventos fora da retenção não são recuperados;
+- listagens podem estar atrasadas em relação ao ledger;
+- o estado exibido deve ser confirmado pelo RPC;
+- ausência no índice não deve ser interpretada como inexistência.
+
+Operação mínima:
+
+1. definir corretamente ledger de origem;
+2. persistir banco e checkpoints em armazenamento durável;
+3. monitorar lag, erros e lacunas;
+4. preservar backup e procedimento de reconstrução;
+5. não expor diretamente o serviço sem proxy/autenticação apropriados;
+6. alertar a UI quando a cobertura for parcial.
+
+## TTL e restauração
+
+Os testes offline registrados verificam lógica e limites, mas não demonstram:
+
+- duração real das entradas na rede;
+- custo de extensão/restauração;
+- comportamento após arquivamento;
+- disponibilidade durante uma disputa longa;
+- eficácia do procedimento operacional.
+
+Critério de saída: testar com avanço de ledger e estado representativo, incluindo deal financiado, caso aberto, falha de extensão, restore e repetição segura das operações.
+
+## Gerações e migração
+
+Os artefatos e a configuração local registram uma geração de 2026-12-03 e
+endereços nela referenciados; que esses endereços tenham substituído os da UI
+implantada ou correspondam a contratos atualmente on-chain é **[VERIFICAR]**.
+Não há evidência de migração de dados das gerações anteriores; deploy novo
+não é upgrade de estado.
+
+Antes de migrar:
+
+- inventariar deals ativos, fundos, casos e reputação;
+- definir fonte autoritativa e mecanismo de reconciliação;
+- preservar histórico e provas;
+- impedir dupla liquidação ou claims duplicados;
+- definir tratamento para disputas abertas;
+- executar ensaio em ambiente isolado e obter aprovação.
+
+## Evidência operacional local — 2026-12-04
+
+Os seguintes testes locais passaram; eles usam o ambiente de teste do Soroban
+ou mocks de frontend e não comprovam disponibilidade ou comportamento em rede:
+
+- `cargo test -p escrow_core --lib test_dispute_ttl --target x86_64-unknown-linux-gnu`: 2 testes passaram.
+- `cargo test -p arbiter_court --lib ttl --target x86_64-unknown-linux-gnu`: 3 testes passaram.
+- `cargo test -p arbiter_court --lib archived_persistent --target x86_64-unknown-linux-gnu`: 1 teste passou após avanço simulado do ledger; verifica autoridade do estado, aumento de rent persistente e TTL do caso de 39.560 ledgers após a leitura. O SDK emula auto-restore; isso não testa falha de restore nem procedimento em rede.
+- `npm --prefix app run test:run -- src/lib/indexer.test.ts`: 36 testes passaram, cobrindo paginação, cobertura parcial, consistência do status e leitura do estado atual via RPC mockado.
+- Node.js `22.23.5` `node --test app/indexer/*.test.mjs`: 19 testes passaram; inclui replay com eventos fixture, restart, restauração de cópia SQLite fechada e rejeição de DB corrompido. Isso não valida restore de entrada Soroban arquivada nem backup online.
+
+Uma simulação Futurenet somente leitura de `escrow_core.get_fee_bps`, com
+`--send=no --cost --very-verbose`, retornou `100`, `min_resource_fee=6370`
+stroops e `latest_ledger=145329` em `2026-12-04T02:57:44Z`. A resposta reportou
+`cpu_insns=0` e `mem_bytes=0`; isso é evidência de uma simulação de getter,
+não uma estimativa de fluxo de negócio nem uma tarifa paga.
+Uma simulação posterior de `create_deal` com `--send=no` reportou
+`min_resource_fee=186013` stroops e novamente `cpu_insns=0`/`mem_bytes=0`;
+como cenário único com métricas de execução zeradas, não estima o fluxo completo.
+Detalhes: [FUTURENET_EVIDENCE.md](FUTURENET_EVIDENCE.md).
+
+Não há evidência de ensaio de restore em rede nem de medições repetidas e
+representativas de CPU/memória/fee para fluxos de negócio, ou de execução de
+arquivo e recuperação em ambiente representativo: [VERIFICAR].
+Os limites e metas de SLI/SLO, limiares de alerta, retenção, responsável de
+plantão e procedimento de restore permanecem [VERIFICAR]. Indicadores
+candidatos, derivados dos campos atuais do indexador (ainda sem instrumentação
+ou aprovação operacional):
+
+| SLI candidato | Medida proposta | Meta/limiar |
+| --- | --- | --- |
+| Saúde do indexador | Estado `ready` versus `error` em `/status` | [VERIFICAR] |
+| Frescor | Ledger RPC mais recente menos `coveredThrough` | [VERIFICAR] |
+| Completude | `coverage` e contagem/intervalo de `gaps` | [VERIFICAR] |
+| Recuperação | Resultado de restore/rebuild em ensaio controlado | [VERIFICAR] |
+
+Alertas candidatos: estado `error`, lacunas, atraso acima do limite aprovado
+ou falha de restore/rebuild. Instrumentação, limiares, roteamento e plantão:
+[VERIFICAR]; estes itens não estão configurados nem aprovados.
+
+Parâmetros operacionais ainda sem decisão: janela de medição, fórmula e fonte
+de cada indicador, alvo SLO, limiares e janela de avaliação de alertas,
+roteamento/escalonamento, retenção, estratégia de backup, RTO/RPO e responsável:
+[VERIFICAR]. Nenhuma meta ou alerta está ativo.
+
+### Runbook provisório — indexador
+
+1. Conferir estado, último erro, cobertura e ledger coberto; registrar os valores observados.
+2. Se a cobertura for parcial ou mudar durante a paginação, não tratar o resultado como completo; conferir os gaps e os dados atuais via RPC.
+3. Se a consulta falhar, preservar o erro e seguir o fluxo RPC já existente quando o indexador estiver desabilitado; não presumir sucesso por fallback.
+4. Escalar restore/arquivo e falhas de persistência ao responsável [VERIFICAR]; nenhum comando de restore ou limiar automático foi validado.
+
+## Próximos passos
+
+1. Reconciliar e arquivar evidências on-chain da geração atual.
+2. Fazer testes em rede de TTL, restore e chamadas entre contratos.
+3. Implementar monitoramento de indexador, cobertura e estado de contratos, com runbooks de falha.
