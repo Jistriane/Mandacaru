@@ -944,6 +944,11 @@ mod test {
             TestArbiterCourtClient::new(&env, &court).get_case(&7),
             current
         );
+        assert!(env.cost_estimate().resources().persistent_entry_rent_bumps > 0);
+        assert_eq!(
+            env.as_contract(&court, || env.storage().persistent().get_ttl(&7_u64)),
+            39_560
+        );
         assert_storage(&env, &court, 7, Some(legacy), Some(current));
     }
 

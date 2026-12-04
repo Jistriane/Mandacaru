@@ -5,7 +5,6 @@ import {
   useWallet,
   WalletType,
   NetworkType,
-  createWalletAdapters,
 } from 'stellar-wallet-kit';
 import { WalletContext } from './stellar';
 import type { WalletContextValue } from './WalletProvider';
@@ -13,8 +12,6 @@ import { NETWORK } from './network';
 
 // Carregado sob demanda (React.lazy) apenas no modo de produção,
 // para que o chunk `wallet` do stellar-wallet-kit não entre no bundle inicial.
-const walletConnectProjectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID || 'demo-project-id';
-
 // Map VITE_NETWORK to stellar-wallet-kit NetworkType
 function getNetworkType(): NetworkType {
   switch (NETWORK.toLowerCase()) {
@@ -31,7 +28,6 @@ const walletKitConfig = {
   autoConnect: true,
   appName: 'Mandacaru Escrow',
   appIcon: '',
-  adapters: createWalletAdapters({ walletConnectProjectId }),
 };
 
 function ProductionWalletProvider({ children }: { children: ReactNode }) {

@@ -1,5 +1,10 @@
 # Caatinga Friction Log — Mandacaru
 
+> **Snapshot histórico de 2026-11-27:** entradas e resoluções preservam os
+> relatos daquela rodada, não a situação atual de rede ou CI. Itens abaixo
+> foram comparados ao checkout local em 2026-12-03; qualquer validação remota,
+> operação on-chain ou comportamento fora dos testes locais é **[VERIFICAR]**.
+
 > **Template from:** ARCHITECTURE MANDACARU.md §11.2 (arquivo local, não versionado)  
 > **Period:** 2026-11-27 (deploy day)
 
@@ -57,8 +62,22 @@
 
 ## Open Items
 
-- [ ] `ctg generate` bindings TypeScript para frontend type-safe
-- [ ] Upgrade path testado para escrow_core (requer re-deploy por incompatibilidade de memória)
-- [ ] `getDealsForUser` consulta eventos `DealCreated` via RPC. O contrato implementa o evento; a atualização on-chain da lista ainda depende de haver deals na rede. Validar no frontend com a carteira conectada
-- [ ] Build de contrato: README, DEPLOY.md e `ci.yml` ainda usavam `cargo build`; trocado por `stellar contract build` na documentação (o `ci.yml` precisa de ajuste)
-- [ ] Dispute flow completo: `submit_evidence` + `rule` testados em produção
+- [ ] Integrar os bindings TypeScript gerados em `app/src/contracts/generated`
+      ao cliente usado por `app/src/lib/contracts.ts`; a configuração local
+      aponta para esse diretório, mas o cliente atual não os importa.
+- [ ] Validar o caminho de upgrade de `escrow_core` e a compatibilidade com
+      estado implantado; exige evidência de rede **[VERIFICAR]**.
+- [ ] `getDealsForUser` consulta eventos `DealCreated` via RPC. A consulta
+      existe no código local; validar a lista com deals reais na rede e
+      carteira conectada continua pendente **[VERIFICAR]**.
+- [x] Build local de contratos: `.github/workflows/ci.yml` usa
+      `stellar contract build` (confirmado no checkout em 2026-12-03).
+      Run `47058668192`: frontend/WASM passaram; audit falhou em três avisos
+      (paste sem manutenção, heapless RUSTSEC-2026-0575, pin-project-lite
+      yanked); property passou, fuzz de escrow falhou em `lock_wiring`, e
+      Secret Scan reportou cinco endereços públicos Stellar. Localmente audit,
+      deny, properties, quatro alvos fuzz com orçamento limitado e Gitleaks
+      redigido no commit passaram após ajustes. CI remoto não foi reexecutado;
+      logs/SARIF do Secret Scan não foram acessados. **[VERIFICAR]**
+- [ ] Exercitar `submit_evidence` + `rule` com carteira real em Futurenet;
+      testes locais não comprovam execução on-chain **[VERIFICAR]**.

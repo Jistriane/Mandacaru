@@ -1,0 +1,4 @@
+# getter=arbiter_court.get_evidence_window_secs contract=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 function=get_evidence_window_secs
+3600
+exit_status=0
+

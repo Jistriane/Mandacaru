@@ -259,24 +259,22 @@ allowlist ou decimais. Nenhuma transação real foi realizada.
 3. Decidir a localização e identidade da interface persistente, validar
    tipagem e atualizar a documentação correspondente.
 
-**Verificação isolada:** build offline do receipt e geração TypeScript a
-partir do WASM local passaram; 18 métodos, incluindo `lock_minter`, coincidem
-com a interface do código. O WASM local tem SHA-256 `6ec63d14…3067df1c`,
-diferente do hash histórico `6166c2a0…41d7417` associado ao binding existente.
-O pacote gerado pelo Stellar CLI tipou com as dependências locais, mas tem
-formato e tipos diferentes dos bindings Caatinga. Isso não valida a rede.
+**Evidência desta sessão:** `CARGO_NET_OFFLINE=true stellar contract build
+--package receipt_token --locked` passou. O WASM
+`target/wasm32v1-none/release/receipt_token.wasm` tem 8581 bytes e SHA-256
+`6ec63d149da468b05e0d8bf40aefb2af63e993eb2b540f6a479d890a3067df1c`.
+Bindings experimentais em `/tmp` expuseram `lock_minter`; o TypeScript ficou
+idêntico ao binding versionado em
+`app/src/contracts/generated-local/receipt_token/src/index.ts` (SHA-256
+`8458c5b5dd02d70c1400db85239c0e2423ecd7d064a378f9a50f8905cc5566e0`).
 
-**Decisão do usuário:** preservar o binding histórico e adicionar o binding
-local separado, identificado pelo hash do WASM local; não atribuir contrato
-implantado ou rede ao binding local.
+**Decisão do usuário:** manter a interface local em diretório separado, sem
+sobrescrever o binding vinculado ao deploy histórico.
 
-**Resultado:** binding local separado gerado offline; teste verificou a
-especificação e interceptou a montagem de `lock_minter` sem RPC. O build
-verifica a tipagem do pacote separadamente; lint e build passaram, com avisos
-preexistentes de chunk e import dinâmico. Não houve deploy nem validação
-on-chain. A primeira tentativa de build revelou incompatibilidade dos imports
-gerados com `verbatimModuleSyntax`; a configuração agora isola o pacote,
-preservando o código gerado e sua verificação de tipos.
+**Resultado:** passaram o teste focado (1/1), `tsc --noEmit`, lint e build do
+app, e `cmp` dos arquivos TypeScript. O README do app já descrevia corretamente
+os limites e as evidências; nenhum arquivo de produto precisou mudar nesta
+etapa. Não houve acesso à rede nem transação.
 
 ## Etapa seguinte — TTL durante disputas
 
@@ -357,6 +355,27 @@ precisam ser projetados e validados antes de implantação. A revisão não abra
 os documentos históricos nem comprovou fidelidade visual pixel a pixel.
 O executor tentou `npx tsc` na raiz por engano; o npm tentou obter `tsc@2.0.4`
 e o comando falhou. Nenhum deploy ou transação real foi executado.
+
+## Etapa seguinte — auditoria documental contra o código
+
+1. Preservar as alterações existentes e inspecionar os documentos pendentes,
+   configuração, contratos, frontend, indexador e scripts de qualidade.
+   **Pronto quando:** cada afirmação relevante estiver classificada como
+   comprovada localmente, registro documental ou `[VERIFICAR]`.
+2. Corrigir um arquivo documental por etapa, sem alterar afirmações não
+   demonstráveis; após cada arquivo executar build, lint e testes disponíveis.
+   **Pronto quando:** evidências locais passarem e limites externos estiverem
+   explicitamente identificados.
+3. Atualizar apenas linhas pertinentes em `PLANO.md` e fechar o relatório.
+   **Pronto quando:** nenhum item externo/irreproduzível for marcado concluído,
+   worktree preexistente estiver preservado e resultados estiverem registrados.
+
+**Estado inicial:** worktree já contém alterações em README, app/README e
+três documentos de `docs/`, além de arquivos e imagens não rastreados. Essas
+mudanças são preexistentes e devem ser preservadas; seus diffs serão lidos
+antes de editar. A divergência de deploy e ausência de logs primários impede
+confirmação on-chain; nenhuma operação de rede, deploy, transação ou migração
+será inferida como concluída.
 
 ## Plano consolidado desta continuação
 
@@ -771,3 +790,417 @@ O código local estima TTL com 5 segundos por ledger e limite de `max_ttl`,
 estende deal e caso durante disputa, guarda casos novos em `persistent` com
 leitura legada de `instance`, e mantém `AdminConfig` sem enforcement de
 multisig. Esses fatos locais não provam equivalência com o deploy.
+
+## Progresso da auditoria documental — continuação
+
+- `app/indexer/indexer.test.mjs`: estabilizado o teste periódico que
+  comparava timestamps de falhas em polling de 20 ms; agora usa 1000 ms e
+  aguarda até 2 s, evitando uma atualização legítima de `lastFailure`
+  durante a asserção. Build de contratos, build/lint frontend, Vitest (215),
+  Playwright (21), Rust (101 aprovados/1 ignorado), fmt/Clippy e
+  `git diff --check` passaram.
+- A suíte específica passou 16/16; a suíte completa
+  `app/indexer/*.test.mjs` passou 17/17 em duas execuções consecutivas,
+  incluindo integração Vite.
+- `README.md`: registrou que o build `ctg` local produziu hashes iguais aos
+  `wasmHash` do artefato local, sem concluir identidade on-chain ou origem
+  pública. Após a edição passaram `ctg build`, build/lint, 215 Vitest, 21
+  Playwright, 101 testes Rust (1 ignorado), fmt/Clippy, 17 testes Node e
+  `git diff --check`. Persistem avisos Vite sobre chunk >500 kB/import
+  dinâmico e aviso experimental SQLite.
+- `docs/DEPLOY.md`: registrou os hashes locais completos e o limite da
+  comparação (metadados locais apenas). Após a edição, os mesmos gates
+  passaram: `ctg build`, build/lint, Vitest 215, Playwright 21, Rust 101
+  aprovados/1 ignorado, fmt/Clippy, indexador 17 e `git diff --check`.
+- `ANALISE.md`: distinguiu a confirmação local dos hashes da identidade
+  on-chain e registrou os gates reexecutados. Após a edição passaram
+  `ctg build`, build/lint, Vitest 215, Playwright 21, Rust 101 aprovados/1
+  ignorado, fmt/Clippy, indexador 17 e `git diff --check`.
+- Próxima etapa: alterar somente a linha pertinente em `PLANO.md`, sem
+  concluir verificação pública ou on-chain.
+
+## Encerramento da auditoria documental
+
+- `PLANO.md`: a tarefa de reproduzir hashes a partir de commit público
+  continua aberta; a linha registra apenas que o build local coincidiu com
+  os metadados do artefato local. Nenhum item de CI remoto, estado on-chain,
+  carteira, TTL/restore, multisig, migração ou auditoria externa foi marcado
+  como concluído.
+- Verificações finais após essa edição: `ctg build`; build/lint frontend;
+  215 Vitest; 21 Playwright; 101 testes Rust aprovados/1 ignorado; fmt e
+  Clippy offline; 17 testes do indexador; `git diff --check` — todos passaram.
+  Build Vite manteve avisos de chunk grande/import dinâmico; SQLite emitiu
+  aviso de recurso experimental.
+- Nenhuma consulta à rede Stellar, transação, deploy, migração, commit, push
+  ou publicação foi executada. As alterações e arquivos não rastreados
+  existentes no início foram preservados.
+
+## Continuação — anexos não reportados (2026-12-03)
+
+1. **Inventário e rastreamento:** ler `PLANO.md`, os anexos citados e todos os
+   arquivos de `docs/`; classificar sua natureza e rastreamento Git.
+   **Pronto:** nenhum documento é tratado como fonte de comportamento sem
+   conferência em código/artefato.
+2. **Conferência das pendências:** comparar checklists e alegações com o
+   estado local e evidências disponíveis.
+   **Pronto:** pendências locais separadas das que exigem decisão, CI,
+   publicação ou verificação de rede.
+3. **Correção documental:** editar um arquivo por etapa e apenas linhas
+   pertinentes; rodar build, lint e testes após cada etapa.
+   **Pronto:** nenhuma alegação contraditória permanece sem ressalva e
+   `PLANO.md` mantém tarefas não comprovadas abertas.
+
+**Estado desta continuação:** etapa 1 concluída; os anexos foram lidos. A
+etapa 2 identificou contradições entre checklists históricos e o estado atual
+reportado, além de alegações de deploy/CI que carecem de artefatos primários.
+Como o pedido determina parar quando houver checklist contraditório, nenhuma
+correção desses anexos ou edição adicional de `PLANO.md` foi feita. Os arquivos
+`Links do projeto Mandacaru.md`, `modo-arquiteto-v5-unico.md`,
+`PLAN_COMPLETION.md`, `task_plan.md` e `ARCHITECTURE MANDACARU.md` são
+explicitamente ignorados por `.gitignore`; `PLANO.md` e outros documentos
+aparecem como não rastreados, portanto `git diff` não registra seu conteúdo.
+Não há ferramenta de executor/subagente disponível nesta sessão; o trabalho
+foi de inspeção direta, sem delegação.
+
+**Validação desta continuação:** `ctg build`, build/lint frontend, Playwright
+21/21, Rust 101 aprovados/1 ignorado, fmt/Clippy offline, indexador 17/17 e
+`git diff --check` passaram. Uma execução Vitest concorrente expirou em
+`src/components/Layout.test.tsx` (timeout de 5000 ms; 214/215); a repetição
+isolada passou 215/215. Não houve alteração de código nem consulta à rede.
+
+## Retomada — reconciliação de anexos pela evidência local
+
+1. Corrigir `Links do projeto Mandacaru.md` usando `caatinga.artifacts.json`
+   e os hashes reproduzidos localmente; identificar como [VERIFICAR] tudo
+   que alegue identidade on-chain.
+   **Pronto:** IDs/hashes presentes são coerentes com o manifesto e o estado
+   da rede não é afirmado sem log primário.
+2. Reconciliar `PLAN_COMPLETION.md` e `task_plan.md` com o código/testes
+   atuais, mantendo seus registros históricos e corrigindo itens de checklist
+   que misturem “parcial” com “completo”.
+   **Pronto:** estado local, registro histórico e [VERIFICAR] são distinguíveis.
+3. Revisar `ARCHITECTURE MANDACARU.md`, `REVISAO_ANEXOS.md`,
+   `REVISAO_RODADA3.md` e `docs/FRICTION_LOG.md`; tratar
+   `modo-arquiteto-v5-unico.md` como guia genérico, não fonte funcional.
+   **Pronto:** afirmações obsoletas preservadas como história ou qualificadas,
+   sem reescrever arquivos inteiros.
+4. Atualizar somente linhas pertinentes de `PLANO.md`, sem alterar
+   `.gitignore` ou forçar inclusão; validar cada arquivo documental com os
+   gates locais.
+   **Pronto:** checklist atual reflete validação feita e pendências externas.
+
+**Nota operacional:** a ferramenta `task`/agente `executor` não está exposta
+nesta sessão; a inspeção/edição será feita diretamente, em arquivos separados,
+com revisão independente e validação após cada etapa.
+
+**Etapa 1 concluída — `Links do projeto Mandacaru.md`:** hashes do manifesto
+corrigidos para os quatro valores atuais e alegações sobre deploy, wiring e
+status da rede reclassificadas como registros com [VERIFICAR]. A validação
+sequencial passou: `ctg build`; app build/lint; Vitest 215/215; Playwright
+21/21; Rust 101 aprovados/1 ignorado; fmt/Clippy offline; indexador 17/17;
+`git diff --check`.
+
+**Etapa 2 concluída — `PLAN_COMPLETION.md`:** a tarefa de reproduzir hashes a
+partir de commit público continua aberta e agora registra separadamente a
+coincidência do build local com o manifesto. Os mesmos gates passaram:
+`ctg build`, app build/lint, Vitest 215/215, Playwright 21/21, Rust 101
+aprovados/1 ignorado, fmt/Clippy offline, indexador 17/17 e
+`git diff --check`.
+
+**Etapa 3 concluída — `task_plan.md`:** registro de deploy reclassificado como
+documental, auditoria WCAG e reprodução pública de hashes voltaram a pendentes;
+CI on-chain não foi declarado confirmado. Mesmos gates passaram: `ctg build`,
+app build/lint, Vitest 215/215, Playwright 21/21, Rust 101 aprovados/1
+ignorado, fmt/Clippy offline, indexador 17/17 e `git diff --check`.
+
+**Revisão de `ARCHITECTURE MANDACARU.md`:** não exigiu edição; a abertura já
+identifica os desenhos como históricos, descreve as mudanças locais não
+implantadas e remete ao estado atual; a seção 15 separa os artefatos locais
+de identidade on-chain ainda [VERIFICAR].
+
+**Etapa 4 concluída — `REVISAO_ANEXOS.md`:** atualização de 2026-12-03 e
+conclusão da rodada de 2026-11-30 agora atribuem implantação, wiring, commit e
+CI ao registro histórico e marcam o estado atual como [VERIFICAR]. A primeira
+tentativa de build usou Node 20.20.2 e foi recusada pelo preflight; repetida
+com Node 22.23.5, passaram `ctg build`, app build/lint, Vitest 215/215,
+Playwright 21/21, indexador 17/17, Rust 101 aprovados/1 ignorado, fmt,
+Clippy e `git diff --check`.
+
+**Etapa 5 concluída — `REVISAO_RODADA3.md`:** publicação, commit, deploy,
+wiring e declarações de CI da rodada foram atribuídos ao registro histórico;
+estado presente ficou [VERIFICAR]. Passaram `ctg build`, app build/lint,
+Vitest 215/215, Playwright 21/21, indexador 17/17, Rust 101 aprovados/1
+ignorado, fmt, Clippy e `git diff --check`.
+
+**Etapa 6 concluída — `docs/FRICTION_LOG.md`:** a lista de bindings foi
+reclassificada como integração ainda pendente; o workflow local de CI agora
+consta corretamente como usando `stellar contract build`, separado da
+execução remota ainda [VERIFICAR]. Mesmos gates passaram.
+
+**Etapa 7 concluída — `docs/COMPOSABILITY_RISKS.md`:** presença de nova geração
+e IDs na configuração/artefatos locais não é mais descrita como deploy
+on-chain comprovado; ausência de migração continua explicitada. Mesmos gates
+passaram.
+
+**Revisão sem alteração:** `modo-arquiteto-v5-unico.md` é um guia genérico de
+prompt, não documentação de comportamento do produto. `docs/DEPLOY.md` já
+separa hashes locais do estado on-chain pendente; `docs/SECURITY_REVIEW.md`
+já mantém validação com carteira, CI remoto, reprodução pública e auditoria
+como bloqueios.
+
+As etapas documentais executáveis nesta retomada foram concluídas; a inspeção
+final preservou as mudanças preexistentes e não marcou como concluídos itens
+que dependem de rede, CI remoto, commit público ou auditoria.
+
+**Etapa 8 concluída — `PLANO.md`:** marcado somente o critério de separar
+evidência atual de histórico, agora refletido nos documentos revisados.
+Divergência de estado on-chain, logs primários, commit público reproduzível,
+CI remoto, fluxos de carteira, TTL/restore, multisig e auditoria permanecem
+abertos. Validação final: Node 22.23.5; `ctg build`; app build/lint;
+Vitest 215/215; Playwright 21/21; indexador 17/17; Rust 101 aprovados/1
+ignorado; `cargo fmt --all -- --check`; Clippy com `-D warnings`;
+`git diff --check` — passaram. O Cargo emitiu apenas aviso do manifesto
+`fuzz` sobre dependência sem alvo de biblioteca; a Vite reportou avisos de
+chunk/import dinâmico. Os arquivos não rastreados preexistentes e os quatro
+PNG foram preservados.
+
+## Retomada — classificação das pendências (2026-12-03)
+
+**Evidência remota fornecida pelo usuário, sem consulta adicional:** run de CI
+47058668192 (tentativa 11), no commit público `fd0418e6fceceeac0a67d099d03bc001dd524480`,
+terminou em falha. Frontend Checks e Contract Build (WASM) passaram; Rust
+fmt/Clippy/testes nativos passaram; `cargo audit` falhou e, por dependência
+sequencial, cargo deny, CycloneDX/SBOM e upload foram ignorados. Property &
+Fuzz Tests e Secret Scan também falharam. Não obter nem reproduzir saída do
+scanner de segredos, não disparar workflows e não fazer deploy. O workflow
+deploy-testnet também falhou; nenhum diagnóstico secreto foi acessado.
+
+**Classificação para esta retomada**
+
+- Local e verificável: fixar a versão de Rust já declarada no workflow e
+  verificar build, lint e testes locais; tentar auditorias/SBOM somente com
+  dados e ferramentas disponíveis localmente, sem baixar atualizações;
+  documentar os resultados locais e os limites das evidências existentes.
+- Bloqueado/externalizado: consultar estado on-chain, executar fluxos com
+  carteiras, repetir/acionar CI ou deploy, obter artefatos remotos, analisar
+  exposição indicada pelo scanner sem procedimento seguro, auditorias
+  independentes, aprovações profissionais/de negócio e piloto com pessoas.
+- Não modificar nem limpar alterações preexistentes, ignorados, artefatos
+  locais ou os quatro PNG não rastreados.
+
+**Etapas e critérios de pronto**
+
+1. Conferir capacidades audit/SBOM offline e evidência remota fornecida; pronto
+   quando limites e pendências estiverem registrados sem acessar rede nem
+   saída sensível.
+2. Fixar Rust 1.100.0 conforme workflow existente, se compatível com toolchain
+   instalado; pronto com fmt, lint, testes e build afetado passando.
+3. Executar geração de SBOM/auditoria somente em modo local comprovado; pronto
+   com comando/resultado local registrados e sem afirmar CI verde. Se requerer
+   atualização de advisory DB ou acesso externo, manter pendente.
+4. Atualizar apenas linhas de checklist pertinentes em `PLANO.md`; pronto
+   quando diffs mostrarem apenas essas linhas e pendências remotas continuarem
+   abertas.
+
+**Resultados desta retomada**
+
+- Pin local adicionado em `rust-toolchain.toml` com Rust 1.100.0, rustfmt,
+  Clippy e `wasm32v1-none`, conforme workflow; `Cargo.lock` e lockfiles npm
+  presentes. O alias `1.100.0` não está instalado no rustup local, mas o
+  `stable` instalado informa `rustc 1.100.0`; validações passaram com
+  `RUSTUP_TOOLCHAIN=stable`, sem baixar toolchain. Seleção normal pelo arquivo
+  poderá exigir instalação local posterior. Node 22.23.5 foi usado.
+- `cargo audit --no-fetch --stale`: carregou 1.593 advisories locais e reportou
+  avisos permitidos para `paste` e `heapless`; não atualizou banco, não prova
+  estado atual e não substitui `cargo audit --deny warnings` do CI. `cargo
+  cyclonedx` não está instalado; não instalar ferramenta. `npm audit` não foi
+  executado contra serviço externo.
+- SBOM CycloneDX gerado apenas em stdout a partir dos lockfiles: raiz 37
+  componentes; frontend 708. Não há artefato/log persistido; CI não o produziu
+  pois `cargo audit` falhou. A tarefa continua aberta até o artefato esperado
+  existir e o workflow concluir.
+- O build inicial e testes do indexador sob Node 20 falharam por requisito:
+  Caatinga exige Node >=22 e `node:sqlite` não existe no Node 20. Repetidos com
+  Node 22.23.5: `ctg build` compilou os quatro WASMs; lint, Vitest 215/215,
+  build Vite e indexador 17/17 passaram. Build Vite manteve avisos conhecidos
+  de chunk >500 kB/import dinâmico.
+- Rust offline: fmt, Clippy com `-D warnings` e testes passaram (101 passaram,
+  1 ignorado). `git diff --check` passou. Nenhuma rede, workflow, scanner,
+  deploy ou cadeia Stellar foi acessada.
+- `PLANO.md`: somente três linhas de checklist foram atualizadas para refletir
+  o pin e seus testes, run remoto falho e SBOM incompleto; nenhuma pendência
+  externa foi marcada como concluída. Próximos
+  bloqueios: diagnosis segura do scanner sem recuperar sua saída, correção
+  audit/CI, execução formal de workflow por responsável autorizado, pin exato
+  verificável e retenção de SBOM/log.
+
+## Diagnóstico restrito — Property & Fuzz Tests (2026-12-03)
+
+- Consulta read-only aos metadados do job exato `144088346141` confirmou o run
+  `47058668192`, tentativa 1, nome `Property & Fuzz Tests`, commit
+  `fd0418e6fceceeac0a67d099d03bc001dd524480`. Metadados indicam que os testes
+  proptest e o build dos alvos fuzz passaram; o passo “Run fuzz tests (short)”
+  falhou.
+- A leitura do endpoint de logs apenas desse job foi bloqueada pelo GitHub com
+  HTTP 403. Sem o log do passo falho, não foi possível identificar ou
+  reproduzir a causa localmente. Não houve tentativa de contornar o bloqueio,
+  executar workflow/rerun/dispatch, push ou deploy; Secret Scan e seus logs
+  não foram consultados.
+- Diagnóstico bloqueado até que o acesso read-only ao log específico seja
+  disponibilizado. Nenhum código foi alterado; preservam-se as alterações
+  preexistentes.
+
+## Retomada — Raven MCP e pendências verificáveis (2026-12-03)
+
+**Limites:** usar apenas chamadas MCP estritamente read-only para consultas
+públicas de ledger/contratos/getters. Não solicitar carteiras, autenticação,
+assinatura, transações, deploy, publish, push, merge, nem conteúdo de segredos
+ou logs do Secret Scan. Não marcar operações que exigem autorização ou
+participantes reais como concluídas.
+
+**Etapas e critérios de pronto**
+
+1. Consultar a lista de capacidades do MCP `https://raven.stellar.org/mcp`;
+   pronto se o protocolo e as ferramentas disponíveis forem identificados sem
+   credenciais nem chamadas de escrita. Se o endpoint não estiver acessível
+   nesta sessão, registrar o bloqueio e não contornar.
+2. Se houver ferramentas explícitas de leitura, consultar somente ledger
+   público e getters não mutáveis dos quatro IDs já documentados; pronto com
+   respostas e timestamp sem executar qualquer chamada de escrita. Caso
+   contrário, manter a evidência anterior com sua data/limites.
+3. Atualizar documentação pertinente em um arquivo por etapa e rodar os gates
+   locais após cada edição; pronto quando texto e evidência forem consistentes.
+4. Atualizar somente linhas relevantes de `PLANO.md`; pronto quando o diff
+   mostrar apenas estado verificável, sem concluir carteira real, multisig,
+   migração, auditoria, piloto, TTL/restore ou CI falho.
+
+**Execução desta sessão:** ferramenta de executor/agente não está exposta;
+orquestração direta limitada a inspeção/verificação. Nada será submetido ou
+assinado.
+
+**Resultados**
+
+- Etapa 1: a inicialização sem credenciais recebeu HTTP 401 com desafio
+  Bearer/OAuth; não houve acesso à lista de ferramentas. Sem obter credenciais
+  ou contornar a autenticação, nenhuma chamada Raven de leitura on-chain foi
+  possível. Separadamente, as sessões de CLI read-only do executor foram
+  concluídas com exit code 0: a leitura pública do RPC reportou ledger 139553,
+  protocolo 30, timestamp `2026-12-03T18:56:22Z`; quatro `contract fetch`
+  retornaram os hashes do manifest. `docs/DEPLOY.md` registra que o fetch não
+  identifica o ledger individual consultado; essa evidência é distinta da
+  tentativa MCP e não fornece logs de `ctg status`/smoke.
+- Etapa 3: `docs/DEPLOY.md` registra o resultado da tentativa e deixa claro
+  que ela não acrescenta evidência on-chain. Após essa edição passaram
+  `ctg build` (quatro WASMs), lint/build/Vitest (215/215)/Playwright (21/21),
+  indexador (17/17), `cargo fmt`, Clippy com `-D warnings` e testes Rust
+  offline (101 passaram, 1 ignorado). Vite manteve avisos conhecidos de chunk
+  e import dinâmico; Cargo mostrou o aviso preexistente de dependência do
+  pacote fuzz sem alvo de biblioteca. Tentativas iniciais de gate com Node 20
+  e diretórios/scripts incorretos falharam; repetidos com Node 22.23.5 e
+  caminhos corretos, os gates passaram.
+- Etapa 4 concluída: somente a linha pertinente de `PLANO.md` foi atualizada
+  com ledger 139553, horário e hash; responsável permanece `[VERIFICAR]`.
+  `STATUS.md` e `docs/DEPLOY.md` agora registram a mesma observação read-only
+  e seu limite de ledger por fetch. Logs de `ctg status`/smoke continuam
+  ausentes. Permanecem pendentes CI verde, fluxos reais, admin/multisig,
+  migração, TTL/restore, auditoria independente, piloto e aprovações.
+
+## Follow-up — evidência atual no documento de arquitetura (2026-12-03)
+
+**Etapa única:** revisar e, se necessário, atualizar somente
+`ARCHITECTURE MANDACARU.md` para separar os snapshots históricos da evidência
+read-only mais recente (ledger 139553 em `2026-12-03T18:56:22Z`; fetches
+coincidentes com manifest/build público, sem alegar fluxo, admin ou migração).
+Critério de pronto: nota datada precisa, sem alterar a checklist `PLANO.md`,
+seguida de `git diff --check` e validação local completa. `PLANO.md` já contém
+ledger 139553 e responsável `[VERIFICAR]`; nenhuma outra alteração na checklist
+é indicada.
+
+**Resultado:** a nota foi acrescentada ao bloco de evidência datado em
+`ARCHITECTURE MANDACARU.md`; `PLANO.md` não foi modificado nesta retomada,
+pois sua linha de ledger 139553 e responsável `[VERIFICAR]` já estavam
+atualizados. Após a edição arquitetural passaram `git diff --check` (arquivos
+rastreados), `ctg build` (quatro WASMs), lint/build/Vitest (215/215)/Playwright
+(21/21), indexador (17/17), `cargo fmt`, Clippy com `-D warnings` e testes
+Rust offline (101 aprovados, 1 ignorado). Vite manteve avisos de chunk/import
+dinâmico e Cargo o aviso de dependência do workspace fuzz sem alvo de
+biblioteca. Como `ARCHITECTURE MANDACARU.md` é preexistente e não rastreado,
+`git diff --no-index --check` sinalizou CRLF no documento inteiro e espaços
+finais em cinco linhas antigas (209, 212–213, 615, 617); a linha nova não tem
+espaço final. Não normalizei nem reformatei o documento para preservar o
+conteúdo preexistente.
+
+## Atualização de evidências — 2026-12-03
+
+- Latest ledger read-only: sequence `139909`, protocolo 30, timestamp
+  `2026-12-03T19:26:05Z`, hash
+  `d1026dbacf7fb848d77b28b17f54fbbc60037c9ddfc0631ec6077d12d5e32921`.
+  Os fetches confirmam os hashes do manifest/build público, sem fornecer
+  sequence individual.
+- `cargo audit --deny warnings` passou com DB atualizado (1597 advisories) após
+  atualizar `pin-project-lite` de `0.2.18` para `0.2.19`; `cargo deny check`
+  passou com avisos não bloqueantes de exceções sem advisory correspondente.
+  Fmt, Clippy e `cargo test` passaram (101 testes, 1 ignorado). Seis SBOMs
+  CycloneDX foram gerados/validados localmente e o workflow de geração/upload
+  foi corrigido. O CI remoto `47058668192` permanece falho e não foi reexecutado;
+  não acessar logs do Secret Scan.
+- README, status, DEPLOY, revisão de segurança, registro de atritos, links e
+  arquiteturas foram alinhados com as evidências e limites atuais. O Raven MCP
+  retornou HTTP 401 antes de resultados; nenhum token foi solicitado ou obtido.
+- Pendências: CI remoto verde (reexecução não iniciada), `ctg
+  status`/smoke completos, carteiras reais, multisig, migração, TTL/restore,
+  auditoria independente e aprovações.
+  Nenhuma transação, deploy, push ou publicação foi executada.
+
+## Atualização — README e diagramas conforme implementação (2026-12-04)
+
+1. **Inventário e análise:** conferir worktree, registros/documentação e os
+   fluxos implementados nos contratos, frontend e indexador. Pronto quando
+   mudanças preexistentes e cada diagrama/documento-alvo estiverem identificados.
+2. **README:** documentar arquitetura, requisitos, configuração, execução e
+   comandos de validação somente a partir de código/manifests verificados.
+   Pronto quando comandos e descrições forem rastreáveis aos arquivos atuais.
+3. **Diagramas:** corrigir diagramas de fluxo existentes no README, documentos
+   de arquitetura (incluindo cópia com nome alternativo) e riscos. Pronto quando
+   cada fluxo refletir permissões, estados e integrações verificadas, sem
+   capacidades presumidas.
+4. **Verificação:** revisar diffs, validar sintaxe/consistência documental e
+   executar testes adequados sem alterar/reverter mudanças alheias. Pronto
+   quando verificações passarem e limites forem anotados.
+
+**Estado inicial:** worktree já contém alterações staged? Nenhuma staged
+observada; diversas alterações unstaged e arquivos não rastreados preexistem,
+inclusive `README.md` e este plano; preservá-las. Esta sessão não disponibiliza
+ferramenta de agente executor; prosseguir diretamente, sem apagar nem substituir
+o conteúdo preexistente.
+
+**Inventário/análise concluídos:** os fluxos foram conferidos nos quatro
+contratos Rust, integração de transações/UI, configuração Caatinga, indexador,
+manifests, CI e documentação operacional. Há 10 diagramas Mermaid ativos em
+README, dois documentos de arquitetura e riscos; `docs.patch` e
+`anexos-r3.diff` são artefatos de patch históricos, não documentação ativa.
+A pasta `caatinga/` é dependência vendorizada e foi excluída do escopo.
+
+**README concluído:** complementados responsabilidades, rotas, estados,
+permissões, liquidações, pausa/recibos, Node/Rust/toolchain, comandos de
+compilação e testes, e limites/configuração do indexador; conteúdo preexistente
+de deploy, qualidade e ressalvas foi mantido.
+
+**Diagramas concluídos:** arquitetura, estados, sequência de disputa e DAG de
+deploy nas duas cópias de arquitetura; grafo de composabilidade; e visão do
+README atualizados segundo o código.
+
+**Verificação concluída:** `cargo fmt --all -- --check`; testes Rust nativos
+passaram (101, 1 ignorado); Clippy passou com `-D warnings`; Vitest 215/215;
+Playwright mockado 21/21; indexador Node 19/19 em Node.js `v22.23.5`;
+`npm run lint`, `npm run build` e `git diff --check` passaram. O build mantém
+aviso de import dinâmico ineficaz em `DisputeFlow.tsx`. Verificador estático
+contou os 10 blocos Mermaid, conferiu tipo/cercas e permissões, sem detectar
+espaços finais nos blocos; não há renderer Mermaid instalado, então a
+renderização não foi executada. O Node padrão da sessão era `v20.20.2` e não
+suporta `node:sqlite`; a suíte do indexador foi repetida com Node `v22.23.5`
+fixado pelo projeto e passou. Nenhuma transação, deploy ou consulta on-chain
+foi executada nesta tarefa; E2E são mockados. O arquivo
+`ARCHITECTURE MANDACARU.md` é ignorado por `.gitignore` (linha 5), preexistia e
+foi atualizado sem remover o ignore; o status Git não o exibe. Nenhuma
+alteração alheia foi revertida.

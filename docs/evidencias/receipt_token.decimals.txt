@@ -1,0 +1,4 @@
+# getter=receipt_token.decimals contract=CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE function=decimals
+18
+exit_status=0
+

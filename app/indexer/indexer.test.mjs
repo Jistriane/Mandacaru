@@ -411,11 +411,11 @@ test('periodic service records sanitized errors, preserves data across restart a
   f.server.health.latestLedger = 31;
   f.queue.push(new Error('secret RPC_URL token'));
   const logs = [];
-  const service = await startIndexerService({ indexer: index, intervalMs: 20, logger: { error: (line) => logs.push(line) } });
+  const service = await startIndexerService({ indexer: index, intervalMs: 1000, logger: { error: (line) => logs.push(line) } });
   assert.equal(service.address.address, '127.0.0.1');
   const base = `http://127.0.0.1:${service.address.port}`;
   const waitFor = async (condition) => {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 400; i++) {
       if (condition()) return;
       await new Promise((resolve) => setTimeout(resolve, 5));
     }

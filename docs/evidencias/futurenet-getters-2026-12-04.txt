@@ -1,0 +1,58 @@
+# Raw read-only Futurenet getter invocations
+# --send=no on every call; no transaction submission requested.
+# Host UTC start: 2026-12-04T03:45:55Z
+
+# getter=escrow_core.get_fee_bps contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3 function=get_fee_bps
+100
+exit_status=0
+
+# getter=escrow_core.is_paused contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3 function=is_paused
+false
+exit_status=0
+
+# getter=escrow_core.is_wiring_locked contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3 function=is_wiring_locked
+true
+exit_status=0
+
+# getter=escrow_core.get_allowed_token_count contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4CVVD3UIQJI7A4BVVPAEPUEI52UM3 function=get_allowed_token_count
+❌ error: contract not found: CCGOI74OGCL6FI6O3ICP2HVA2ZN4CVVD3UIQJI7A4BVVPAEPUEI52UM3
+exit_status=1
+
+# getter=escrow_core.is_token_allowed contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3 function=is_token_allowed
+true
+exit_status=0
+
+# getter=XLM_SAC.decimals contract=CB64D3G7SM2RTH6JSGG34DDTFTQ5CFDKVDZJZSODMCX4NJ2HV2KN7OHT function=decimals
+7
+exit_status=0
+
+# getter=receipt_token.decimals contract=CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE function=decimals
+18
+exit_status=0
+
+# getter=arbiter_court.get_arbiters contract=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 function=get_arbiters
+["GCMF6NK66544JE7QM5S7I7M4AR5TXAWGLGAUQS2TLIOPL72WEII3K62Y"]
+exit_status=0
+
+# getter=arbiter_court.get_evidence_window_secs contract=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 function=get_evidence_window_secs
+3600
+exit_status=0
+
+# getter=arbiter_court.is_wiring_locked contract=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 function=is_wiring_locked
+true
+exit_status=0
+
+# getter=arbiter_court.is_escrow_bound contract=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 function=is_escrow_bound
+true
+exit_status=0
+# Host UTC end: 2026-12-04T03:46:00Z
+
+summary_failed_calls=1
+
+# Corrected retry for escrow_core.get_allowed_token_count after the preceding local contract-ID typo.
+# Host UTC retry: 2026-12-04T03:46:18Z
+1
+exit_status=0
+summary_final_distinct_getters=11/11
+summary_failed_attempts=1 (local contract-ID typo, retried successfully)
+transactions_submitted=0

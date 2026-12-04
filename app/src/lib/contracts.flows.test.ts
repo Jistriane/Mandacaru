@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Address, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Buffer } from 'buffer';
 
 const mocks = vi.hoisted(() => ({
   simulate: vi.fn(),
@@ -70,7 +71,9 @@ describe('contract flows with real SDK XDR', () => {
     const builder = mocks.submit.mock.calls[0][0];
     const op = builder.operations[0];
     const args = op.body().invokeHostFunctionOp().hostFunction().invokeContract().args();
-    expect(args.map((a: xdr.ScVal) => scValToNative(a))).toEqual([3n, account, Buffer.from(id, 'hex')]);
+    const decodedArgs = args.map((arg: xdr.ScVal) => scValToNative(arg));
+    expect(decodedArgs.slice(0, 2)).toEqual([3n, account]);
+    expect(Array.from(decodedArgs[2])).toEqual(Array.from(Buffer.from(id, 'hex')));
     await expect(submitEvidence(Number.MAX_SAFE_INTEGER + 1, id, vi.fn(), account)).rejects.toThrow('safe non-negative');
   });
 
@@ -83,8 +86,10 @@ describe('contract flows with real SDK XDR', () => {
     const calls = mocks.submit.mock.calls.map(([builder]) =>
       builder.operations[0].body().invokeHostFunctionOp().hostFunction().invokeContract());
     expect(calls.map(call => String(call.functionName()))).toEqual(['cancel', 'expire_dispute']);
-    expect(calls.map(call => call.args().map((arg: xdr.ScVal) => scValToNative(arg))))
-      .toEqual([[Buffer.from(id, 'hex')], [0n]]);
+    expect(calls.map(call => call.args().map((arg: xdr.ScVal) => {
+      const value = scValToNative(arg);
+      return typeof value === 'bigint' ? value : Array.from(value);
+    }))).toEqual([[Array.from(Buffer.from(id, 'hex'))], [0n]]);
     expect(mocks.submit.mock.calls.map(([, address, sign]) => [address, sign])).toEqual([[account, signer], [account, signer]]);
     await expect(expireDispute(Number.MAX_SAFE_INTEGER + 1, signer, account)).rejects.toThrow('safe non-negative');
     mocks.submit.mockRejectedValueOnce(new Error('confirmation unknown'));

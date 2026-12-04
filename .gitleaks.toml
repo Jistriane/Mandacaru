@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Stellar contract IDs are public addresses, not credentials."
+regexTarget = "match"
+regexes = ['\bC[A-Z2-7]{55}\b']

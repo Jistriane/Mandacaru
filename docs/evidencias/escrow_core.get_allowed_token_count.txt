@@ -1,0 +1,11 @@
+# getter=escrow_core.get_allowed_token_count contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4CVVD3UIQJI7A4BVVPAEPUEI52UM3 function=get_allowed_token_count
+❌ error: contract not found: CCGOI74OGCL6FI6O3ICP2HVA2ZN4CVVD3UIQJI7A4BVVPAEPUEI52UM3
+exit_status=1
+
+# Corrected retry for escrow_core.get_allowed_token_count after the preceding local contract-ID typo.
+# Host UTC retry: 2026-12-04T03:46:18Z
+1
+exit_status=0
+summary_final_distinct_getters=11/11
+summary_failed_attempts=1 (local contract-ID typo, retried successfully)
+transactions_submitted=0

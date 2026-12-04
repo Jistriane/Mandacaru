@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Account, Contract, Transaction, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import { Buffer } from 'buffer';
 
 vi.mock('@stellar/stellar-sdk/rpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@stellar/stellar-sdk/rpc')>();

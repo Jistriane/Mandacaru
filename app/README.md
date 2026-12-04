@@ -2,25 +2,38 @@
 
 > React 19 + TypeScript + Vite frontend for the Mandacaru composable escrow dApp on Soroban (Stellar).
 
-**Deploy Futurenet 2026-12-03:** nova geração implantada e wired; a geração anterior continua separada, sem migração de dados. Smoke passou em 4 leituras `version` e getters confirmaram token permitido, árbitro e locks. Fluxos completos com carteira real ainda não foram validados.
+**Deploy reportado — Futurenet, 2026-12-03:** os documentos do projeto
+registram uma nova geração e seu wiring, sem migração da geração anterior.
+Também registram smoke e getters, mas faltam logs completos e datados para
+reprodução independente; consulte [STATUS](../STATUS.md) e
+[DEPLOY](../docs/DEPLOY.md). Fluxos completos com carteiras reais permanecem
+pendentes.
 
-> **Validação local 2026-12-03:** painel e tribunal leem configurações por getters públicos somente leitura. Testes locais: 215 Vitest, 17 testes do indexador e 21 E2E Chromium passaram; E2E usam mocks e não comprovam transações reais ou equivalência com o deploy.
+Painel e Tribunal consultam getters públicos somente leitura. Testes E2E usam
+mocks e não comprovam transações reais nem equivalência com o deploy.
 
 ## Stack
 
 - **React 19** + **TypeScript** + **Vite 8**
-- **Stellar Wallets Kit** + **WalletConnect** for wallet integration
-- **@stellar/stellar-sdk 16.0.1** (modular entrypoints: `/rpc`, `/contract`, `stellar-base`)
+- **Stellar Wallets Kit 2.0.3** for Freighter and Albedo wallet integration
+- **@stellar/stellar-sdk 16.4.1** (modular entrypoints: `/rpc`, `/contract`, `stellar-base`)
 - **Vitest** + **@testing-library/react** for unit tests
 - **Playwright** for E2E tests
 - **oxlint** for linting
+
+### Frontend and acceptance criteria
+
+Use [the frontend specification](../MANDACARU-FRONTEND.md) as the acceptance
+reference. Record the type of evidence for each requirement; mocked tests do
+not prove on-chain behavior. Accessibility is partial, and WCAG conformance
+must not be claimed without a documented audit.
 
 ## Quick Start
 
 ### Prerequisites
 
 - Node.js 22+
-- Stellar Wallet (Freighter, Albedo, WalletConnect-compatible)
+- Stellar Wallet (Freighter or Albedo; WalletConnect/LOBSTR are not currently supported)
 - Contract IDs from Futurenet deployment (see `.env.example`)
 
 > **Rede:** Configurável via variáveis de ambiente (`VITE_NETWORK`, `VITE_RPC_URL`, `VITE_NETWORK_PASSPHRASE`). Default: **Futurenet** (onde os contratos estão deployados).
@@ -57,9 +70,6 @@ VITE_ESCROW_CORE=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3
 VITE_ARBITER_COURT=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62
 VITE_RECEIPT_TOKEN=CDQ7FBW7KXIBGRLC4MPJURTMXY4FV4RUPWFYG25UXKEOQMIOMMZQW4WE
 VITE_REPUTATION=CCIQKO4FCSXA5ZKYT5ZEKTR4FH75DOCCBJKTCACNS3VDLIGVGFSBEDFZ
-
-# WalletConnect Project ID (get from https://cloud.walletconnect.com)
-VITE_WALLETCONNECT_PROJECT_ID=your-walletconnect-project-id
 
 # Token used by the Novo escrow form (default: Futurenet XLM SAC). Must be allowed via escrow_core.set_token_allowed
 VITE_USDC_TOKEN=
@@ -102,7 +112,7 @@ npm run lint
 
 As ações abaixo têm suporte na UI ou nos helpers, conforme indicado; a cobertura com mocks é parcial. Os fluxos completos com carteira Futurenet e vendedor ainda precisam de validação.
 
-1. **Wallet Connection** - Connect via Stellar Wallets Kit (Freighter, Albedo, WalletConnect)
+1. **Wallet Connection** - Connect via Stellar Wallets Kit 2.0.3 (Freighter or Albedo; WalletConnect/LOBSTR disabled)
 2. **Create Deal** - Buyer creates escrow deal with seller, token, amount, expiry
 3. **Fund Deal** - No código local, transfere tokens ao escrow e cunha recibos históricos pelo valor bruto para vendedor e comprador; falha em qualquer mint reverte o `fund`.
 4. **Mark Delivered** - Seller marks delivery (não mexe no recibo)
@@ -170,6 +180,12 @@ npm run test:run
 
 Em 2026-12-03, `npm run test:run` passou com 215 testes; `node --test indexer/*.test.mjs` passou com 17. `npm run lint` passou sem avisos e `npm run build` passou com avisos de chunk >500 kB e import dinâmico ineficaz. SQLite é experimental.
 
+Em 2026-12-04, com Node.js `22.23.5`, build e lint passaram, Vitest passou
+215/215, Playwright Chromium padrão 21/21, suíte isolada de disputa 7/7 com mocks
+e o indexador 19/19. Os logs dessas execuções ficam na pasta de evidências da
+sessão; logs completos da execução
+anterior não anexados: **[VERIFICAR]**. Nenhum fluxo on-chain foi executado.
+
 ### E2E Tests (Playwright)
 
 ```bash
@@ -182,7 +198,7 @@ npm run test:e2e
 npx playwright test --config e2e/isolated.config.ts
 ```
 
-O executor relatou `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado; fmt check e build offline do escrow com Stellar CLI passaram. Não houve deploy, migração ou revalidação on-chain das mudanças locais. CI remoto, transações com carteiras reais e auditoria externa permanecem pendentes.
+O executor relatou `cargo test --offline --locked -p escrow_core -p mandacaru-integration-tests` em cópia temporária com target isolado: 60 passaram, 1 ignorado; fmt check e build offline do escrow com Stellar CLI passaram. Não houve deploy, migração ou revalidação on-chain das mudanças locais. CI run `47058668192` falhou: audit apontou advisories transitivos, Property & Fuzz passou propriedades mas o fuzz de escrow falhou em `lock_wiring`, e Secret Scan apontou cinco IDs públicos Stellar. Localmente, `cargo audit --deny warnings`, `cargo deny check`, propriedades (18 passaram, 1 ignorado), quatro fuzz targets limitados e Gitleaks redigido no commit passaram com exceções transitivas/allowlist de endereço público; isso não comprova segurança. O CI remoto não foi reexecutado; não foram acessados logs/SARIF do Secret Scan. O deploy-testnet `47058665743` falhou sem jobs/artefatos listados; `npm run doctor` local passou com avisos de versão, mas não houve deploy. Transações com carteiras reais e auditoria externa permanecem pendentes.
 - `create-deal.spec.ts` — título e etapas da página `/novo`, sem carteira
 - `deal-card.spec.ts` — comportamento sem carteira
 - `happy-path.spec.ts` — cards e tentativas de ações com RPC mockado; não comprova transações confirmadas

@@ -1,0 +1,3 @@
+# getter=arbiter_court.is_escrow_bound contract=CC5YXY6RRGU76ZG6UJHRCSPSZ5MJGOCKUI2OFI3HBXALHAGTFUC6EH62 function=is_escrow_bound
+true
+exit_status=0

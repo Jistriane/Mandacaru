@@ -1,0 +1,4 @@
+# getter=XLM_SAC.decimals contract=CB64D3G7SM2RTH6JSGG34DDTFTQ5CFDKVDZJZSODMCX4NJ2HV2KN7OHT function=decimals
+7
+exit_status=0
+

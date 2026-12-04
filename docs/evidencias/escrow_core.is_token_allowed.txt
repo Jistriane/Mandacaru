@@ -1,0 +1,4 @@
+# getter=escrow_core.is_token_allowed contract=CCGOI74OGCL6FI6O3ICP2HVA2ZN4EXVD3UIQJI7A4BVVPAEPUEI52UM3 function=is_token_allowed
+true
+exit_status=0
+

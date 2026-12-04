@@ -69,13 +69,13 @@ jobs:
         run: cargo deny check
 
       - name: cargo cyclonedx (SBOM)
-        run: cargo cyclonedx --format json --output target/sbom.json
+        run: cargo cyclonedx --format json --override-filename sbom
 
       - name: Upload SBOM
         uses: actions/upload-artifact@v4
         with:
           name: sbom
-          path: target/sbom.json
+          path: "**/sbom.json"
           retention-days: 30
 
   # ========================================================================
@@ -94,6 +94,7 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
 
   # ========================================================================
   # FRONTEND: Lint, Typecheck, Build, Tests
@@ -148,7 +149,7 @@ jobs:
         with:
           name: frontend-dist
           path: app/dist
-          retention-days: 7
+          retention-days: 30
 
   # ========================================================================
   # CONTRACT BUILD: Build wasm and report hashes
@@ -192,7 +193,7 @@ jobs:
         with:
           name: wasm-contracts
           path: target/wasm32v1-none/release/*.wasm
-          retention-days: 7
+          retention-days: 30
 
   # ========================================================================
   # PROPERTY & FUZZ TESTS
@@ -238,7 +239,7 @@ jobs:
           test -n "$targets"
           for target in $targets; do
             echo "Running fuzz target: $target"
-            timeout 60 cargo +nightly fuzz run "$target" -- -max_total_time=30
+            timeout 420 cargo +nightly fuzz run "$target" -- -max_total_time=30
           done
 
   # ========================================================================

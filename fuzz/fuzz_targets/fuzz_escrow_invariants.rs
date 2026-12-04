@@ -92,8 +92,9 @@ fn setup_escrow(env: &Env) -> (Address, EscrowCoreClient<'_>, Address, Address) 
     let arbiter_court_client = arbiter_court::ArbiterCourtClient::new(env, &arbiter_court_id);
     let arbiter = Address::generate(env);
     arbiter_court_client.add_arbiter(&arbiter);
-    // Bind court to escrow FIRST - escrow.bind_court internally calls court.bind_escrow
+    // Both contracts keep their own wiring state, so bind both sides before locking.
     escrow_client.bind_court(&arbiter_court_id);
+    arbiter_court_client.bind_escrow(&escrow_id);
     // Now lock wiring on both contracts
     arbiter_court_client.lock_wiring();
     escrow_client.lock_wiring();

@@ -13,6 +13,18 @@ use soroban_sdk::{
 };
 use std::vec::Vec as StdVec;
 
+mod mock_escrow {
+    use soroban_sdk::{contract, contractimpl, BytesN, Env};
+
+    #[contract]
+    pub struct MockEscrow;
+
+    #[contractimpl]
+    impl MockEscrow {
+        pub fn resolve(_env: Env, _deal_id: BytesN<32>, _split_bps: u32) {}
+    }
+}
+
 #[derive(Arbitrary, Debug)]
 enum CourtOperation {
     AddArbiter,
@@ -45,7 +57,7 @@ fn setup_court(env: &Env) -> (Address, ArbiterCourtClient<'_>) {
     reputation_client.add_writer(&court_id);
 
     let arbiter = Address::generate(env);
-    let escrow = Address::generate(env);
+    let escrow = env.register(mock_escrow::MockEscrow, ());
 
     court_client.add_arbiter(&arbiter);
     court_client.bind_escrow(&escrow);
